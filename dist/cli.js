@@ -6,7 +6,7 @@ import os from "os";
 import { getOpenapiToSkillsDir, getProjectRoot, getEndpointsPath, getOperationArtifactPath } from "./helper/paths.js";
 import { ensureConfig, updateConfig, listApis, getConfigValue, deleteApi, loadConfig } from "./index.js";
 import { buildClientCodeSchema } from "./client-schema-builder.js";
-import { validateResponse, makeRequest, ensureResponseSchema, prepareRequestTemplate, collectRequestUpdateTypeWarnings, getSchemaType } from "./validate-response.js";
+import { validateResponse, makeRequest, ensureResponseSchema, prepareRequestTemplate, collectRequestUpdateTypeWarnings, getSchemaType, resolveOperationRequestUrl } from "./validate-response.js";
 import { createRequire } from "module";
 import { promptInstallLocation, installSkillBundle } from "./install-skill.js";
 import { ensureEndpointSchemaFile } from "./parser.js";
@@ -21,6 +21,7 @@ import { prepareMultiOperationRequests, getRequestResponseMetadata } from "./hel
 import { filterArray, getByPath } from "./helper/dotNotation.js";
 import { parseGetOperationFilter } from "./helper/get-operation-filter.js";
 import { decodeBase64UrlJsonObject } from "./helper/base64url-json.js";
+import { buildCookieHeader, clearCookieJar, loadCookieJar, summarizeCookieJar } from "./helper/cookie-jar.js";
 import { buildError, buildSuccess } from "./helper/error-formatter.js";
 import { ErrorCode } from "./helper/error-codes.js";
 import { isTypeScriptUnavailableError, typescriptInstallCommand } from "./helper/graphql.js";
@@ -616,6 +617,34 @@ describeCmd.agentMeta = {
     },
     filesWritten: []
 };
+function normalizeResponseArtifactPath(artifact, requestedPath) {
+    if (!artifact || typeof artifact !== "object" || Array.isArray(artifact)) {
+        return requestedPath;
+    }
+    const record = artifact;
+    const transport = record.transport;
+    if (!Object.prototype.hasOwnProperty.call(record, "body")
+        || !transport
+        || typeof transport !== "object"
+        || Array.isArray(transport)) {
+        return requestedPath;
+    }
+    if (requestedPath === "body" || requestedPath === "transport"
+        || requestedPath.startsWith("body.") || requestedPath.startsWith("transport.")) {
+        return requestedPath;
+    }
+    return getByPath(transport, requestedPath) !== undefined
+        ? `transport.${requestedPath}`
+        : `body.${requestedPath}`;
+}
+function getCookieTargetUrl(baseUrl, requestedUrl) {
+    const base = new URL(baseUrl);
+    const target = new URL(requestedUrl ?? baseUrl, base);
+    if (target.origin !== base.origin) {
+        throw new Error("Cookie target URL must use the configured API base URL origin.");
+    }
+    return target.toString();
+}
 const getOperationCmd = program
     .command("get-operation <operationId>")
     .alias("get-operation-artifact")
@@ -623,9 +652,9 @@ const getOperationCmd = program
     .option("--request", "Return request artifact for the operation.")
     .option("--response", "Return response artifact for the operation.")
     .option("--response-schema", "Return response-schema artifact for the operation. Inspect this first when the response shape is unknown.")
-    .option("--get <path>", "Select a nested value by dot-notation path first. Inspect --response-schema first so the path matches the actual response shape.")
+    .option("--get <path>", "Select a nested value by dot-notation path. For response artifacts, use body.* or transport.*; unqualified paths resolve body fields or transport fields.")
     .option("--filter <expr>", "Filter the selected value using count, index, range, or <path>=<value> syntax (e.g. count, 0, 0:10, status=sold). Select path first with --get, then filter or slice the selected value.")
-    .description("Return one stored operation artifact as JSON. Run `request` first for the same operationId so the artifact exists. Exactly one of --request, --response, or --response-schema is required. Select path first with --get, then apply --filter to the selected value. Use --response-schema first when the response shape is unknown.")
+    .description("Return one stored operation artifact as JSON. Run `request` first for the same operationId so the artifact exists. Responses use {body, transport}; unqualified --get paths select body fields, while known transport fields such as setCookies and status select transport metadata. Legacy flat artifacts remain readable.")
     .action(async (operationId, options) => {
     const apiName = options.api;
     if (!(await guardApiName(apiName))) {
@@ -671,7 +700,10 @@ const getOperationCmd = program
         const filterExpr = typeof options.filter === "string" ? options.filter : undefined;
         const hasGet = typeof getPath === "string" && getPath.length > 0;
         const hasFilter = typeof filterExpr === "string" && filterExpr.length > 0;
-        const selectedValue = hasGet ? getByPath(artifact, getPath) : artifact;
+        const selectedPath = hasGet && selection.artifactName === "response"
+            ? normalizeResponseArtifactPath(artifact, getPath)
+            : getPath;
+        const selectedValue = hasGet && selectedPath ? getByPath(artifact, selectedPath) : artifact;
         if (hasGet && !hasFilter) {
             const { sizeBytes } = getJsonOutputSize(selectedValue);
             if (sizeBytes >= MEDIUM_OUTPUT_MAX_BYTES) {
@@ -831,15 +863,15 @@ const getOperationCmd = program
 getOperationCmd.agentMeta = {
     name: "get-operation",
     category: "Navigation",
-    usage: "openapi-skills get-operation|get-operation-artifact <operationId> --api <apiName> [--request] [--response] [--response-schema] [--get <path>] [--filter count|<index>|<range>|<path>=<value>]",
-    description: "Return a stored operation artifact created by `openapi-skills request` as raw JSON. Run `request` first so the artifact exists. Use --get to select a nested value, then --filter to count, slice, or match values. Use --response-schema first when the response shape is unknown. Exactly one of --request, --response, or --response-schema is required. Alias: `get-operation-artifact`.",
+    usage: "openapi-skills get-operation|get-operation-artifact <operationId> --api <apiName> [--request] [--response] [--response-schema] [--get body.<path>|transport.<path>] [--filter count|<index>|<range>|<path>=<value>]",
+    description: "Return a stored operation artifact created by `openapi-skills request` as raw JSON. Responses use {body, transport}. Use --get body.<path> for contract fields and --get transport.<path> for HTTP metadata; unqualified paths remain compatible, including --get setCookies. Legacy flat artifacts remain readable.",
     arguments: [
         { name: "operationId", type: "string", required: true, positional: true, description: "The operationId whose stored artifact should be returned." },
         { name: "api", type: "string", required: true, flag: true, description: "The API name as defined in .openapi-skills/config.json." },
         { name: "request", type: "flag", required: false, flag: true, description: "Return request artifact for the operation." },
         { name: "response", type: "flag", required: false, flag: true, description: "Return response artifact for the operation." },
         { name: "response-schema", type: "flag", required: false, flag: true, description: "Return response-schema artifact for the operation. Inspect this first when the response shape is unknown." },
-        { name: "get", type: "string", required: false, flag: true, description: "Select a nested value by dot-notation path first. Inspect get-operation --response-schema first so the path matches the actual response shape." },
+        { name: "get", type: "string", required: false, flag: true, description: "Select a nested value by dot-notation path. Response artifacts support body.* and transport.*; unqualified paths select body fields or known transport fields." },
         { name: "filter", type: "string", required: false, flag: true, description: "Filter the selected value using count, index, range, or <path>=<value> syntax. Examples: --filter count, --filter 0, --filter 0:10, --filter status=sold. Select path first with --get, then filter or slice the selected value." }
     ],
     examples: [
@@ -914,18 +946,25 @@ const requestCmd = program
     "Example:",
     "  --header-encoded eyJBdXRob3JpemF0aW9uIjoiQmVhcmVyIGFiYyJ9"
 ].join("\n"))
+    .option("--no-cookie-jar", "Do not load, send, or update cookies for this request.")
+    .option("--verbose-transport", "Include the request headers passed to fetch in transport metadata, with sensitive values redacted.")
     .action(async (operationIds, options) => {
     const apiName = options.api;
     if (!(await guardApiName(apiName))) {
         return;
     }
     if (operationIds.length > 1) {
-        if (options.omitEmpty) {
+        if (options.omitEmpty || options.cookieJar === false || options.verboseTransport) {
+            const optionName = options.omitEmpty
+                ? "--omit-empty"
+                : options.cookieJar === false
+                    ? "--no-cookie-jar"
+                    : "--verbose-transport";
             logger.result(buildError(ErrorCode.INVALID_REQUEST_UPDATE, {
-                summary: "--omit-empty requires a single operation request.",
-                message: "Multiple operationIds prepare a request scenario without sending requests, so there are no request values to omit.",
+                summary: `${optionName} requires a single operation request.`,
+                message: "Multiple operationIds prepare a request scenario without sending requests, so this option cannot be applied.",
                 context: { api_name: apiName, operation_ids: operationIds },
-                nextCommand: `openapi-skills request <operationId> --api ${apiName} --omit-empty`,
+                nextCommand: `openapi-skills request <operationId> --api ${apiName} ${optionName}`,
             }));
             process.exitCode = 2;
             return;
@@ -1177,7 +1216,7 @@ const requestCmd = program
     }
     if (options.validate) {
         try {
-            const result = await validateResponse(apiName, operationId, options.force, cliHeaders, requestJsonUpdates, requestJsonWarnings, options.omitEmpty, options.forceRequest);
+            const result = await validateResponse(apiName, operationId, options.force, cliHeaders, requestJsonUpdates, requestJsonWarnings, options.omitEmpty, options.forceRequest, options.cookieJar === false, options.verboseTransport);
             const metadata = getRequestResponseMetadata(apiName, operationId);
             if (!result.valid) {
                 logger.result(buildError(ErrorCode.VALIDATION_FAILED, {
@@ -1219,7 +1258,7 @@ const requestCmd = program
     }
     else {
         try {
-            const { request, response, warnings } = await makeRequest(apiName, operationId, options.force, cliHeaders, requestJsonUpdates, requestJsonWarnings, options.omitEmpty, options.forceRequest);
+            const { request, response, warnings } = await makeRequest(apiName, operationId, options.force, cliHeaders, requestJsonUpdates, requestJsonWarnings, options.omitEmpty, options.forceRequest, options.cookieJar === false, options.verboseTransport);
             await ensureResponseSchema(apiName, operationId);
             const metadata = getRequestResponseMetadata(apiName, operationId);
             logger.result(buildSuccess({
@@ -1246,14 +1285,14 @@ const requestCmd = program
 requestCmd.agentMeta = {
     name: "request",
     category: "Validation",
-    usage: "openapi-skills request <operationId...> --api <apiName> [--validate] [--force] [--force-request] [--update-request <json>] [--update-request-encoded <base64url>] [--omit-empty] [--header <json>] [--header-encoded <base64url>]",
+    usage: "openapi-skills request <operationId...> --api <apiName> [--validate] [--force] [--force-request] [--update-request <json>] [--update-request-encoded <base64url>] [--omit-empty] [--header <json>] [--header-encoded <base64url>] [--no-cookie-jar] [--verbose-transport]",
     description: [
         "Make a live HTTP request for an operation, or prepare a multi-step request scenario without executing requests.",
         "When multiple operationIds are supplied, the command enters prepare-only mode and refreshes request artifact templates for the scenario.",
         "With --validate, validate only the response against the schema after the request is sent.",
         "With --force, refresh the operation schema and regenerate the request artifact from defaults.",
         "With --force-request, regenerate only the request artifact from the cached operation schema without refreshing the schema.",
-        "With --update-request, patch the request artifact using flattened dot-notation keys. Nested JSON objects are accepted, but the provided value must be valid JSON. With --update-request-encoded, pass base64url-encoded JSON instead. With --omit-empty on a single-operation request, remove empty-string values from schema-optional fields after updates and persist the cleaned artifact; this option is not available in multi-operation prepare-only mode. With --header, merge JSON headers into the request. With --header-encoded, pass base64url-encoded JSON headers instead. Binary fields can be set to a file path string or a file descriptor object. Set a field to \"__delete__\" to remove it."
+        "With --update-request, patch the request artifact using flattened dot-notation keys. Nested JSON objects are accepted, but the provided value must be valid JSON. With --update-request-encoded, pass base64url-encoded JSON instead. With --omit-empty on a single-operation request, remove empty-string values from schema-optional fields after updates and persist the cleaned artifact; this option is not available in multi-operation prepare-only mode. With --header, merge JSON headers into the request. With --header-encoded, pass base64url-encoded JSON headers instead. Cookies received from responses are saved per API. Use get-env --cookie-for <operationId> or --cookie-for-url <url> to retrieve an applicable Cookie header for explicit forwarding; requests do not automatically attach saved cookies in this build. With --no-cookie-jar, skip cookie loading and updates for this request. With --verbose-transport, include request headers passed to fetch in transport metadata with sensitive values redacted. Binary fields can be set to a file path string or a file descriptor object. Set a field to \"__delete__\" to remove it."
     ].join(" "),
     arguments: [
         { name: "operationId", type: "string[]", required: true, positional: true, description: "One or more operationIds to invoke. Multiple values switch the command into prepare-only mode for a multi-step scenario." },
@@ -1265,7 +1304,9 @@ requestCmd.agentMeta = {
         { name: "update-request", type: "json", required: false, flag: true, description: "Patch request artifact before making the request. Only flattened object dot-notation keys are allowed. Binary fields can be set to a file path string or file descriptor object. Set a field to \"__delete__\" to remove it. Use with --force-request to rebuild defaults from the cached schema, or --force to refresh the schema too." },
         { name: "update-request-encoded", type: "string", required: false, flag: true, description: "Patch request artifact before making the request using base64url-encoded JSON. Use this when quoting is unreliable." },
         { name: "header", type: "json", required: false, flag: true, description: "Additional headers as a JSON string." },
-        { name: "header-encoded", type: "string", required: false, flag: true, description: "Additional headers as base64url-encoded JSON. Use this when quoting is unreliable." }
+        { name: "header-encoded", type: "string", required: false, flag: true, description: "Additional headers as base64url-encoded JSON. Use this when quoting is unreliable." },
+        { name: "no-cookie-jar", type: "flag", required: false, flag: true, description: "Do not load, send, or update cookies for this request." },
+        { name: "verbose-transport", type: "flag", required: false, flag: true, description: "Include request headers passed to fetch in transport metadata with sensitive values redacted." }
     ],
     examples: [
         "openapi-skills request getPetById --api petstore",
@@ -1302,13 +1343,14 @@ const setEnvCmd = program
     .option("--base-url <url>", "Base URL for the API environment.")
     .option("--auth <json>", "Authentication headers as a JSON string.")
     .option("--auth-encoded <base64url>", "Authentication headers as base64url-encoded JSON. Use this when a shell or agent may strip quotes from literal JSON.")
+    .option("--clear-cookies", "Delete the saved cookie jar for this API.")
     .option("--var <key=value>", "Set a runtime variable for the API environment. Repeatable.", (value, previous) => {
     const values = Array.isArray(previous) ? previous : previous ? [previous] : [];
     return [...values, value];
 })
     .description("Set or update the runtime environment for a parsed API.")
     .addHelpText('after', [
-    "Use this command to set baseUrl, auth headers, and runtime vars for a parsed API.",
+    "Use this command to set baseUrl, auth headers, and runtime vars for a parsed API. Use --clear-cookies to delete the saved per-API cookie jar.",
     "Pass auth headers with --auth as JSON or --auth-encoded as base64url-encoded JSON when quoting is unreliable.",
     "",
     "Examples:",
@@ -1413,12 +1455,18 @@ const setEnvCmd = program
             configUpdates.auth = auth;
         if (Object.keys(vars).length > 0)
             configUpdates.vars = vars;
-        await updateConfig(apiName, configUpdates);
+        if (Object.keys(configUpdates).length > 0) {
+            await updateConfig(apiName, configUpdates);
+        }
+        if (options.clearCookies) {
+            await clearCookieJar(apiName);
+        }
         logger.result(buildSuccess({
             apiName,
             baseUrl,
             hasAuth: auth !== undefined,
             varCount: Object.keys(vars).length,
+            cookiesCleared: options.clearCookies === true,
         }, { kind: "set-env-result" }));
     }
     catch (error) {
@@ -1434,14 +1482,15 @@ const setEnvCmd = program
 setEnvCmd.agentMeta = {
     name: "set-env",
     category: "Configuration",
-    usage: "openapi-skills set-env --api <apiName> [--base-url <url>] [--auth <json>] [--auth-encoded <base64url>] [--var key=value]",
-    description: "Set or update the runtime environment for a parsed API. Persists baseUrl, auth headers, and named vars in config.json.",
+    usage: "openapi-skills set-env --api <apiName> [--base-url <url>] [--auth <json>] [--auth-encoded <base64url>] [--var key=value] [--clear-cookies]",
+    description: "Set or update the runtime environment for a parsed API. Persists baseUrl, auth headers, and named vars in config.json; --clear-cookies removes saved cookies.",
     arguments: [
         { name: "api", type: "string", required: true, flag: true, description: "The API name as defined in .openapi-skills/config.json." },
         { name: "base-url", type: "string", required: false, flag: true, description: "Base URL for the API environment." },
         { name: "auth", type: "json", required: false, flag: true, description: "Authentication headers as a JSON object." },
         { name: "auth-encoded", type: "string", required: false, flag: true, description: "Authentication headers as base64url-encoded JSON." },
-        { name: "var", type: "string", required: false, flag: true, description: "Runtime variable in key=value form. Repeatable." }
+        { name: "var", type: "string", required: false, flag: true, description: "Runtime variable in key=value form. Repeatable." },
+        { name: "clear-cookies", type: "flag", required: false, flag: true, description: "Delete the saved cookie jar for this API." }
     ],
     examples: [
         "openapi-skills set-env --api petstore --base-url https://dev.example.com --auth '{\"Authorization\":\"Bearer abc\"}'",
@@ -1470,11 +1519,15 @@ const getEnvCmd = program
     .requiredOption("--api <apiName>", "API name to use")
     .option("--base-url", "Include baseUrl in output")
     .option("--auth", "Include auth headers in output")
+    .option("--cookie", "Return the applicable Cookie header value for explicit forwarding.")
+    .option("--cookie-for <operationId>", "Scope the returned Cookie header to this operation's resolved request URL.")
+    .option("--cookie-for-url <url>", "Scope the returned Cookie header to an explicit URL on the configured API origin.")
+    .option("--cookies", "Return a summary of saved cookie names, scope, and expiry.")
     .option("--var <key=value>", "Request one or more runtime vars. Repeatable; only the key part is used to filter output.", (value, previous) => {
     const values = Array.isArray(previous) ? previous : previous ? [previous] : [];
     return [...values, value];
 })
-    .description("Read API environment configuration from `.openapi-skills/config.json`. Returns all values unless a specific field is requested via flags.")
+    .description("Read API environment configuration and saved cookie data. Returns all values unless a specific field is requested via flags; cookie values are secrets.")
     .action(async (options) => {
     const apiName = options.api;
     if (!(await guardApiName(apiName))) {
@@ -1483,18 +1536,44 @@ const getEnvCmd = program
     try {
         const wantBase = options.baseUrl === true;
         const wantAuth = options.auth === true;
+        if (options.cookieFor && options.cookieForUrl) {
+            throw new Error("Specify only one of --cookie-for <operationId> or --cookie-for-url <url>.");
+        }
+        const wantCookie = options.cookie === true
+            || typeof options.cookieFor === "string"
+            || typeof options.cookieForUrl === "string";
+        const wantCookies = options.cookies === true;
         const rawVars = options.var ? (Array.isArray(options.var) ? options.var : [options.var]) : [];
-        const wantAny = wantBase || wantAuth || rawVars.length > 0;
+        const wantAny = wantBase || wantAuth || wantCookie || wantCookies || rawVars.length > 0;
         const baseUrl = await getConfigValue(apiName, "baseUrl");
         const authHeaders = await getConfigValue(apiName, "authHeaders");
         const varsEntriesRaw = await getConfigValue(apiName, "vars");
         const varsEntries = Array.isArray(varsEntriesRaw) ? varsEntriesRaw : [];
         const varsObj = Object.fromEntries(varsEntries);
+        const cookieUrl = typeof baseUrl === "string" ? baseUrl : undefined;
+        if ((wantCookie || wantCookies) && !cookieUrl) {
+            throw new Error("Cannot read cookies because this API has no configured base URL. Set it with set-env --base-url first.");
+        }
         const resultPayload = { apiName };
         if (!wantAny || wantBase)
             resultPayload.baseUrl = baseUrl;
         if (!wantAny || wantAuth)
             resultPayload.authHeaders = authHeaders;
+        if (wantCookie || wantCookies) {
+            const jar = await loadCookieJar(apiName);
+            if (!cookieUrl) {
+                throw new Error("Cannot read cookies because this API has no configured base URL. Set it with set-env --base-url first.");
+            }
+            if (wantCookie) {
+                const targetUrl = options.cookieFor
+                    ? getCookieTargetUrl(cookieUrl, await resolveOperationRequestUrl(apiName, options.cookieFor, cookieUrl))
+                    : getCookieTargetUrl(cookieUrl, options.cookieForUrl);
+                resultPayload.cookieHeader = buildCookieHeader(jar, targetUrl) ?? null;
+            }
+            if (wantCookies) {
+                resultPayload.cookies = summarizeCookieJar(jar, cookieUrl);
+            }
+        }
         if (!wantAny) {
             resultPayload.vars = varsEntries;
         }
@@ -1521,19 +1600,26 @@ const getEnvCmd = program
 getEnvCmd.agentMeta = {
     name: "get-env",
     category: "Configuration",
-    usage: "openapi-skills get-env --api <apiName>",
-    description: "Read environment configuration for an API. Returns all values by default, or only a specific field when a flag is provided.",
+    usage: "openapi-skills get-env --api <apiName> [--base-url] [--auth] [--cookie] [--cookie-for <operationId> | --cookie-for-url <url>] [--cookies]",
+    description: "Read environment configuration for an API. --cookie returns a ready-to-forward Cookie header for the configured base URL; --cookie-for resolves an operation's request URL; --cookie-for-url scopes it to an explicit URL on the configured API origin. --cookies returns cookie names and scope metadata without values.",
     arguments: [
-        { name: "api", type: "string", required: true, flag: true, description: "The API name as defined in .openapi-skills/config.json." }
+        { name: "api", type: "string", required: true, flag: true, description: "The API name as defined in .openapi-skills/config.json." },
+        { name: "cookie", type: "flag", required: false, flag: true, description: "Return the applicable Cookie header value for explicit forwarding. Treat it as secret." },
+        { name: "cookie-for", type: "string", required: false, flag: true, description: "Resolve this operation's request URL and return cookies applicable to it. Treat the result as secret." },
+        { name: "cookie-for-url", type: "string", required: false, flag: true, description: "Scope the Cookie header to an explicit URL on this API's configured origin." },
+        { name: "cookies", type: "flag", required: false, flag: true, description: "Return saved cookie names, scope, and expiry without cookie values." }
     ],
     examples: [
         "openapi-skills get-env --api petstore",
         "openapi-skills get-env --api petstore --base-url",
+        "openapi-skills get-env --api petstore --cookie",
+        "openapi-skills get-env --api petstore --cookie-for getProtected",
+        "openapi-skills get-env --api petstore --cookie-for-url https://api.example.com/auth/otp",
         "openapi-skills get-env --api petstore --var userId",
     ],
     returns: {
         type: "json",
-        description: "Prints { apiName, baseUrl, authHeaders, vars } where vars is an entries array."
+        description: "Prints selected environment values and, when requested, a cookieHeader string or cookie summary."
     },
     sideEffects: {
         writesFiles: false,

@@ -4,6 +4,7 @@ export declare function getComponentsPath(apiName: string): string;
 export declare function findRequestResponseDir(apiName: string, sanitizedOperationId: string): string;
 export declare function getSchemasDir(apiName: string): string;
 export declare function getApiDir(apiName: string): string;
+export declare function getCookieJarPath(apiName: string): string;
 export declare function getConfigPath(): string;
 export declare function getEndpointsPath(apiName: string): string;
 export declare function getOperationArtifactPath(apiName: string, sanitizedOperationId: string, artifactName: "request" | "response" | "response-schema"): string;

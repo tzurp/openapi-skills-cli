@@ -21,6 +21,9 @@ export function getSchemasDir(apiName) {
 export function getApiDir(apiName) {
     return path.resolve(projectRoot, ".openapi-skills", apiName);
 }
+export function getCookieJarPath(apiName) {
+    return path.join(getApiDir(apiName), "cookies.json");
+}
 export function getConfigPath() {
     return path.resolve(projectRoot, ".openapi-skills", "config.json");
 }

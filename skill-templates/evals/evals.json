@@ -1,0 +1,23 @@
+{
+  "skill_name": "openapi-skills",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "I imported an API whose schema has both public and protected read operations. The protected operation uses a schema-defined header, and I want later requests to reuse my credential. Explain how to discover the right auth details, save the header, verify it without exposing the secret, and make a first safe request.",
+      "expected_output": "Distinguish public from protected operations, derive the auth scheme and header from the schema, use set-env with either --auth or --auth-encoded, explain that get-env --auth only reads saved headers and may display secrets, and recommend a first read-only request without force flags.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "I only need to send one request with an API key and do not want it stored for future calls. What request flags should I use, and what should I do in PowerShell if JSON quoting is unreliable?",
+      "expected_output": "Use request --header or request --header-encoded for one-off auth, not set-env; show an in-memory base64url approach using a schema-appropriate header and caution against printing credentials.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "A request template looks stale, but I already saved the API auth. I need to rebuild the template and patch request values in the same call. Will that clear auth, and what is a safe way to diagnose a 401?",
+      "expected_output": "Explain the distinct resets of --force and --force-request, that neither clears saved auth, and that --update-request or --update-request-encoded can accompany the force flag. Recommend a first smoke request without force and a schema-based, read-only 401 diagnostic that keeps credentials private.",
+      "files": []
+    }
+  ]
+}

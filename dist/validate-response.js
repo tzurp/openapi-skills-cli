@@ -1,7 +1,7 @@
-import { FetchClient } from "./helper/http-client.js";
+import { FetchClient, resolveFetchUrl } from "./helper/http-client.js";
 import fs from "fs-extra";
 import path from "path";
-import { getSchemaPath, getSchemasDir, findRequestResponseDir } from "./helper/paths.js";
+import { getSchemaPath, getSchemasDir, findRequestResponseDir, getOperationArtifactPath } from "./helper/paths.js";
 import Ajv from "ajv";
 import { buildClientCodeSchema } from "./client-schema-builder.js";
 import { DELETE_SENTINEL, loadJsonObject, updateJsonFile } from "./helper/json-updater.js";
@@ -14,6 +14,23 @@ import { getEndpointsPath } from "./helper/paths.js";
 import { ensureEndpointSchemaFile } from "./parser.js";
 import { fileURLToPath } from "url";
 import { omitGraphQLEmptyOptionalFields, omitOpenApiEmptyOptionalFields } from "./helper/request-omit-empty.js";
+import { applySetCookies, loadCookieJar, saveCookieJar } from "./helper/cookie-jar.js";
+async function addAutomaticCookieHeader(_apiName, _requestUrl, headers, _noCookieJar) {
+    return headers;
+}
+async function writeResponseArtifact(apiName, response, responseJsonPath, noCookieJar) {
+    if (!noCookieJar) {
+        const jar = await loadCookieJar(apiName);
+        const updatedJar = applySetCookies(jar, response.transport.setCookies, response.responseUrl);
+        await saveCookieJar(apiName, updatedJar);
+    }
+    const artifact = {
+        body: response.body,
+        transport: response.transport,
+    };
+    await fs.writeJson(responseJsonPath, artifact, { spaces: 2 });
+    return artifact;
+}
 function flattenToDotNotation(value, prefix = "", out = {}) {
     if (!value || typeof value !== "object" || Array.isArray(value)) {
         return out;
@@ -456,7 +473,7 @@ export async function ensureResponseSchema(apiName, operationId) {
     }
     return responseSchema;
 }
-export async function makeRequest(apiName, operationId, force = false, cliHeaders, requestJsonUpdates, requestJsonWarnings, omitEmpty = false, forceRequest = false) {
+export async function makeRequest(apiName, operationId, force = false, cliHeaders, requestJsonUpdates, requestJsonWarnings, omitEmpty = false, forceRequest = false, noCookieJar = false, verboseTransport = false) {
     const clientSchema = await buildClientCodeSchema(apiName, operationId, await getSanitizedOperationId(apiName, operationId), force);
     const config = await loadConfig();
     const baseUrl = config.apis?.[apiName]?.baseUrl;
@@ -494,28 +511,19 @@ export async function makeRequest(apiName, operationId, force = false, cliHeader
             variables: requestVariables,
         };
         const requestContext = {
-            headers: { "Content-Type": "application/json" },
+            headers: mergeHeaderSets({ "Content-Type": "application/json" }, config.apis?.[apiName]?.auth?.headers, cliHeaders),
             url: "",
             warnings,
             responseJsonPath,
         };
-        const httpClient = new FetchClient(baseUrl);
+        requestContext.headers = await addAutomaticCookieHeader(apiName, baseUrl, requestContext.headers, noCookieJar);
+        const httpClient = new FetchClient(baseUrl, verboseTransport);
         let liveResponse;
         try {
             liveResponse = await httpClient.post(baseUrl, {
                 headers: requestContext.headers,
                 body: requestBody,
             });
-            if (liveResponse && typeof liveResponse === "object" && "status" in liveResponse) {
-                const status = liveResponse.status;
-                if (typeof status === "number" && (status < 200 || status >= 300)) {
-                    requestContext.warnings.push(`⚠️  The live HTTP request failed for ${baseUrl}: HTTP ${status}${"statusText" in liveResponse && typeof liveResponse.statusText === "string" && liveResponse.statusText ? ` ${liveResponse.statusText}` : ""}`);
-                }
-            }
-            if (liveResponse && typeof liveResponse === "object" && Array.isArray(liveResponse.errors) && liveResponse.errors?.length) {
-                requestContext.warnings.push("⚠️  GraphQL response contains errors.");
-            }
-            await fs.writeJson(requestContext.responseJsonPath, liveResponse, { spaces: 2 });
         }
         catch (err) {
             requestContext.warnings.push(`⚠️  The live HTTP request failed for ${baseUrl}: ${err instanceof Error ? err.message : String(err)}`);
@@ -524,8 +532,18 @@ export async function makeRequest(apiName, operationId, force = false, cliHeader
                 return { request: requestBody, response: undefined, warnings: requestContext.warnings };
             }
         }
+        if (liveResponse) {
+            if (liveResponse.transport.status < 200 || liveResponse.transport.status >= 300) {
+                requestContext.warnings.push(`⚠️  The live HTTP request failed for ${baseUrl}: HTTP ${liveResponse.transport.status}${liveResponse.transport.statusText ? ` ${liveResponse.transport.statusText}` : ""}`);
+            }
+            if (liveResponse.body && typeof liveResponse.body === "object" && Array.isArray(liveResponse.body.errors) && liveResponse.body.errors?.length) {
+                requestContext.warnings.push("⚠️  GraphQL response contains errors.");
+            }
+            const artifact = await writeResponseArtifact(apiName, liveResponse, requestContext.responseJsonPath, noCookieJar);
+            return { request: requestBody, response: artifact, warnings: requestContext.warnings };
+        }
         const responseJson = await fs.readJson(requestContext.responseJsonPath);
-        return { request: requestBody, response: responseJson?.data?.[clientSchema.fieldName], warnings: requestContext.warnings };
+        return { request: requestBody, response: responseJson, warnings: requestContext.warnings };
     }
     const sanitizedOperationId = await getSanitizedOperationId(apiName, operationId);
     const restSchema = await buildClientCodeSchema(apiName, operationId, sanitizedOperationId);
@@ -558,10 +576,12 @@ export async function makeRequest(apiName, operationId, force = false, cliHeader
         requestJson = await fs.readJson(requestJsonPath);
     }
     const requestContext = buildRequestContext(apiName, restSchema, requestJson, config, responseJsonPath, cliHeaders, warnings);
-    const httpClient = new FetchClient(baseUrl);
+    const httpClient = new FetchClient(baseUrl, verboseTransport);
     if (!restSchema.method || !restSchema.path) {
         throw new Error(`Invalid OpenAPI endpoint metadata for '${operationId}'.`);
     }
+    const requestUrl = new URL(requestContext.url.replace(/^\//, ""), baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`).toString();
+    requestContext.headers = await addAutomaticCookieHeader(apiName, requestUrl, requestContext.headers, noCookieJar);
     const method = restSchema.method.toLowerCase();
     let liveResponse;
     try {
@@ -617,13 +637,6 @@ export async function makeRequest(apiName, operationId, force = false, cliHeader
             default:
                 throw new Error(`Unsupported HTTP method: ${restSchema.method}`);
         }
-        if (liveResponse && typeof liveResponse === "object" && "status" in liveResponse) {
-            const status = liveResponse.status;
-            if (typeof status === "number" && (status < 200 || status >= 300)) {
-                requestContext.warnings.push(`⚠️  The live HTTP request failed for ${baseUrl}${requestContext.url}: HTTP ${status}${"statusText" in liveResponse && typeof liveResponse.statusText === "string" && liveResponse.statusText ? ` ${liveResponse.statusText}` : ""}`);
-            }
-        }
-        await fs.writeJson(requestContext.responseJsonPath, liveResponse, { spaces: 2 });
     }
     catch (err) {
         requestContext.warnings.push(`⚠️  The live HTTP request failed for ${baseUrl}${requestContext.url}: ${err instanceof Error ? err.message : String(err)}`);
@@ -632,28 +645,59 @@ export async function makeRequest(apiName, operationId, force = false, cliHeader
             return { request: requestJson, response: undefined, warnings: requestContext.warnings };
         }
     }
+    if (liveResponse) {
+        if (liveResponse.transport.status < 200 || liveResponse.transport.status >= 300) {
+            requestContext.warnings.push(`⚠️  The live HTTP request failed for ${baseUrl}${requestContext.url}: HTTP ${liveResponse.transport.status}${liveResponse.transport.statusText ? ` ${liveResponse.transport.statusText}` : ""}`);
+        }
+        return {
+            request: requestJson,
+            response: await writeResponseArtifact(apiName, liveResponse, requestContext.responseJsonPath, noCookieJar),
+            warnings: requestContext.warnings,
+        };
+    }
     const responseJson = await fs.readJson(requestContext.responseJsonPath);
     return { request: requestJson, response: responseJson, warnings: requestContext.warnings };
 }
-export async function validateResponse(apiName, operationId, force = false, cliHeaders, requestJsonUpdates, requestJsonWarnings, omitEmpty = false, forceRequest = false) {
-    const { request, response, warnings } = await makeRequest(apiName, operationId, force, cliHeaders, requestJsonUpdates, requestJsonWarnings, omitEmpty, forceRequest);
+export async function validateResponse(apiName, operationId, force = false, cliHeaders, requestJsonUpdates, requestJsonWarnings, omitEmpty = false, forceRequest = false, noCookieJar = false, verboseTransport = false) {
+    const { request, response, warnings } = await makeRequest(apiName, operationId, force, cliHeaders, requestJsonUpdates, requestJsonWarnings, omitEmpty, forceRequest, noCookieJar, verboseTransport);
     const safeWarnings = warnings ?? [];
+    const responseRecord = response && typeof response === "object" && !Array.isArray(response)
+        ? response
+        : undefined;
+    const transportRecord = responseRecord?.transport && typeof responseRecord.transport === "object"
+        ? responseRecord.transport
+        : undefined;
+    const responseBody = responseRecord && transportRecord && Object.prototype.hasOwnProperty.call(responseRecord, "body")
+        ? responseRecord.body
+        : responseRecord && typeof responseRecord.status === "number"
+            ? Object.fromEntries(Object.entries(responseRecord).filter(([key]) => !["status", "statusText", "_http", "setCookies", "headers"].includes(key)))
+            : response;
+    const responseStatus = typeof transportRecord?.status === "number"
+        ? transportRecord.status
+        : typeof responseRecord?.status === "number"
+            ? responseRecord.status
+            : undefined;
     if (await getOperationSchemaType(apiName) === "graphql") {
-        if (!response || typeof response !== "object") {
+        if (!responseBody || typeof responseBody !== "object") {
             return { valid: false, warnings: safeWarnings, errors: ["response.body missing or invalid"] };
         }
-        const responseObject = response;
+        const responseObject = responseBody;
         if (Array.isArray(responseObject.errors) && responseObject.errors.length > 0) {
             return { valid: false, warnings: safeWarnings, errors: ["GraphQL response contains errors"] };
         }
         return { valid: true, warnings: safeWarnings };
     }
-    const responseSchema = await ensureResponseSchema(apiName, operationId);
+    const defaultResponseSchema = await ensureResponseSchema(apiName, operationId);
+    const responseSchema = responseStatus === undefined
+        ? defaultResponseSchema
+        : await getResponseBodySchemaForStatus(apiName, operationId, responseStatus);
     if (responseSchema === undefined || Object.keys(responseSchema).length === 0) {
-        warnings.push("No response schema found for this operation. Skipping validation.");
+        safeWarnings.push(responseStatus === undefined
+            ? "No response schema found for this operation. Skipping validation."
+            : `No response schema found for HTTP ${responseStatus}. Skipping validation.`);
         return { valid: true, warnings: safeWarnings };
     }
-    if (!response) {
+    if (responseBody === undefined) {
         return { valid: false, warnings: safeWarnings };
     }
     const ajv = new Ajv({
@@ -664,7 +708,7 @@ export async function validateResponse(apiName, operationId, force = false, cliH
         removeAdditional: false
     });
     const validate = ajv.compile(responseSchema);
-    const valid = validate(response);
+    const valid = validate(responseBody);
     if (valid) {
         return { valid: true, warnings: safeWarnings };
     }
@@ -675,6 +719,43 @@ export async function validateResponse(apiName, operationId, force = false, cliH
         });
         return { valid: false, errors, warnings: safeWarnings };
     }
+}
+function getResponseSchemaFromOperation(operationSchema, status) {
+    const responses = operationSchema.responses;
+    if (!responses || typeof responses !== "object" || Array.isArray(responses)) {
+        return undefined;
+    }
+    const responseMap = responses;
+    const response = responseMap[String(status)]
+        ?? responseMap[`${Math.floor(status / 100)}XX`]
+        ?? responseMap.default;
+    if (!response || typeof response !== "object" || Array.isArray(response)) {
+        return undefined;
+    }
+    const responseRecord = response;
+    const content = responseRecord.content;
+    if (content && typeof content === "object" && !Array.isArray(content)) {
+        const contentMap = content;
+        const jsonContent = contentMap["application/json"];
+        if (jsonContent && typeof jsonContent === "object" && !Array.isArray(jsonContent)) {
+            const schema = jsonContent.schema;
+            if (schema !== undefined)
+                return schema;
+        }
+        for (const mediaType of Object.values(contentMap)) {
+            if (mediaType && typeof mediaType === "object" && !Array.isArray(mediaType)) {
+                const schema = mediaType.schema;
+                if (schema !== undefined)
+                    return schema;
+            }
+        }
+    }
+    return responseRecord.schema;
+}
+async function getResponseBodySchemaForStatus(apiName, operationId, status) {
+    const sanitizedOperationId = await getSanitizedOperationId(apiName, operationId);
+    const operationSchema = await loadJsonObject(path.resolve(getSchemasDir(apiName), `${sanitizedOperationId}.json`));
+    return getResponseSchemaFromOperation(operationSchema, status);
 }
 export async function prepareRequestTemplate(apiName, sanitizedOperationId, force = false, forceRequest = false) {
     if (await getOperationSchemaType(apiName) === "graphql") {
@@ -697,6 +778,31 @@ export async function prepareRequestTemplate(apiName, sanitizedOperationId, forc
         responseJsonPath,
         requestJson,
     };
+}
+export async function resolveOperationRequestUrl(apiName, operationId, baseUrl) {
+    const sanitizedOperationId = await getSanitizedOperationId(apiName, operationId);
+    if (!sanitizedOperationId) {
+        throw new Error(`Operation '${operationId}' was not found for API '${apiName}'.`);
+    }
+    if (await getOperationSchemaType(apiName) === "graphql") {
+        return resolveFetchUrl(baseUrl, baseUrl);
+    }
+    const endpoints = await fs.readJson(getEndpointsPath(apiName));
+    const endpoint = Array.isArray(endpoints)
+        ? endpoints.find((candidate) => candidate.operationId === operationId)
+        : undefined;
+    if (!endpoint || typeof endpoint.path !== "string") {
+        throw new Error(`OpenAPI operation '${operationId}' was not found or has no request path.`);
+    }
+    const operationSchema = await loadJsonObject(getSchemaPath(apiName, sanitizedOperationId));
+    const requestArtifactPath = getOperationArtifactPath(apiName, sanitizedOperationId, "request");
+    const requestArtifact = await fs.pathExists(requestArtifactPath)
+        ? await fs.readJson(requestArtifactPath)
+        : undefined;
+    const requestJson = hasGeneratedRequestShape(requestArtifact)
+        ? requestArtifact
+        : buildDeterministicRequestTemplate(operationSchema);
+    return resolveFetchUrl(baseUrl, buildRequestPath(endpoint.path, requestJson));
 }
 async function getOrCreateRequestJson(apiName, sanitizedOperationId, force) {
     const schemaPath = getSchemaPath(apiName, sanitizedOperationId);
@@ -758,14 +864,23 @@ function hasGeneratedRequestShape(value) {
     return Object.prototype.hasOwnProperty.call(requestJson, "parameters") && Array.isArray(requestJson.parameters);
 }
 function buildRequestContext(apiName, operationSchema, requestJson, config, responseJsonPath, cliHeaders, warnings = []) {
-    const headers = {};
     const configHeaders = config.apis?.[apiName]?.auth?.headers;
-    if (configHeaders && typeof configHeaders === "object") {
-        Object.assign(headers, configHeaders);
+    let headers = mergeHeaderSets(configHeaders, cliHeaders);
+    for (const param of requestJson.parameters || []) {
+        if (param.in === "header")
+            headers = mergeHeaderSets(headers, { [param.name]: String(param.value) });
     }
-    if (cliHeaders && typeof cliHeaders === "object") {
-        Object.assign(headers, cliHeaders);
+    if (!operationSchema.path) {
+        throw new Error(`Invalid OpenAPI endpoint metadata for '${operationSchema.operationId}'.`);
     }
+    return {
+        headers,
+        url: buildRequestPath(operationSchema.path, requestJson),
+        warnings,
+        responseJsonPath,
+    };
+}
+function buildRequestPath(operationPath, requestJson) {
     const pathParams = {};
     const queryParams = {};
     for (const param of requestJson.parameters || []) {
@@ -773,20 +888,22 @@ function buildRequestContext(apiName, operationSchema, requestJson, config, resp
             pathParams[param.name] = param.value;
         else if (param.in === "query")
             queryParams[param.name] = param.value;
-        else if (param.in === "header")
-            headers[param.name] = String(param.value);
     }
-    if (!operationSchema.path) {
-        throw new Error(`Invalid OpenAPI endpoint metadata for '${operationSchema.operationId}'.`);
+    return substitutePathParams(operationPath, pathParams) + buildQueryString(queryParams);
+}
+function mergeHeaderSets(...sources) {
+    const headers = new Map();
+    for (const source of sources) {
+        if (!source || typeof source !== "object" || Array.isArray(source)) {
+            continue;
+        }
+        for (const [name, value] of Object.entries(source)) {
+            const normalizedName = name.toLowerCase();
+            const existing = headers.get(normalizedName);
+            headers.set(normalizedName, { name: existing?.name ?? name, value });
+        }
     }
-    const urlPath = substitutePathParams(operationSchema.path, pathParams);
-    const queryString = buildQueryString(queryParams);
-    return {
-        headers,
-        url: urlPath + queryString,
-        warnings,
-        responseJsonPath,
-    };
+    return Object.fromEntries(Array.from(headers.values(), ({ name, value }) => [name, value]));
 }
 function buildQueryString(queryParams) {
     return Object.keys(queryParams).length

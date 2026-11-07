@@ -63,6 +63,7 @@ Here’s a concise comparison to help you understand where each version shines:
 | **Validate schemas** | ✔ Built‑in validation | ✔ Deep validation + version comparison |
 | **Prepare & execute live API requests** | ✔ Postman‑like request builder | ✔ Same, plus mock‑server integration |
 | **AI agent workflows** | ✔ Optional skill bundle for LLM agents | ✔ Enhanced Skills (OpenAPI annotation generation) |
+| **Cookie jar** | ✔ Cookie jar support | ✔ Automatically merge cookies into requests |
 | **Mock server** | — | ✔ Local mock server from schema artifacts |
 | **HTML API documentation** | — | ✔ Generate interactive HTML docs |
 | **Compare API responses with response schemas** | — | ✔ Validate API responses against their OpenAPI response schemas |
@@ -81,6 +82,7 @@ Enable the optional Skill bundle, and AI agents (Copilot, Claude, Cursor, etc.) 
 - Explore operations by method, path, tag, or keyword  
 - Describe endpoints with full request/response details  
 - Prepare and execute live API requests (Postman‑like, no code needed)  
+- Cookie jar support for managing cookies across requests  
 - Parse OpenAPI 2.0/3.0.x and GraphQL schemas  
 - Generate artifacts (`endpoints.json`, `schemas/`)
 - Work with multiple API schemas simultaneously (stored under: .openapi-skills/<apiName>/ directory)
@@ -139,6 +141,10 @@ openapi-skills request addPet --api petstore --force --update-request '{"body.id
 Use `--force-request` to reset only the request artifact from the cached operation schema. `--force` refreshes both the operation schema and the request artifact.
 
 `--omit-empty` removes empty-string values from optional fields using the operation schema; required fields and other values are preserved.
+
+### Cookie handling
+
+Cookies received from responses are saved per API, but are not automatically attached to later requests. Retrieve an applicable `Cookie` header with `openapi-skills get-env --api <apiName> --cookie-for <operationId>` and pass it with `request --header`. Use `openapi-skills set-env --api <apiName> --clear-cookies` to clear the saved cookies.
 
 ---
 

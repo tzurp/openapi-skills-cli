@@ -1,16 +1,40 @@
+const TRANSPORT_HEADER_ALLOWLIST = [
+    "location",
+    "www-authenticate",
+    "retry-after",
+    "x-request-id",
+    "traceparent",
+];
+function splitSetCookieHeader(value) {
+    return value.split(/,(?=\s*[^=;,\s]+\s*=)/).map(cookie => cookie.trim()).filter(Boolean);
+}
+function getRedactedRequestHeaders(headers) {
+    const result = {};
+    headers.forEach((value, name) => {
+        result[name] = /auth|cookie|api[-_]?key|token|secret|session/i.test(name)
+            ? "[REDACTED]"
+            : value;
+    });
+    return result;
+}
+export function resolveFetchUrl(baseUrl, path) {
+    if (!/^https?:\/\//i.test(baseUrl)) {
+        throw new Error(`Invalid baseUrl: "${baseUrl}". Must include http:// or https://`);
+    }
+    const base = baseUrl.endsWith("/")
+        ? baseUrl
+        : `${baseUrl}/`;
+    return new URL(path.replace(/^\//, ""), base).toString();
+}
 export class FetchClient {
     baseUrl;
-    constructor(baseUrl) {
+    verboseTransport;
+    constructor(baseUrl, verboseTransport = false) {
         this.baseUrl = baseUrl;
+        this.verboseTransport = verboseTransport;
     }
     async request(method, path, options = {}) {
-        if (!/^https?:\/\//i.test(this.baseUrl)) {
-            throw new Error(`Invalid baseUrl: "${this.baseUrl}". Must include http:// or https://`);
-        }
-        const base = this.baseUrl.endsWith("/")
-            ? this.baseUrl
-            : this.baseUrl + "/";
-        const finalUrl = new URL(path.replace(/^\//, ""), base).toString();
+        const finalUrl = resolveFetchUrl(this.baseUrl, path);
         const hasBody = "body" in options &&
             options.body !== undefined &&
             method !== "GET" &&
@@ -52,17 +76,37 @@ export class FetchClient {
                 responseBody = text;
             }
         }
-        if (responseBody !== null && typeof responseBody === "object" && !Array.isArray(responseBody)) {
-            return {
-                ...responseBody,
-                status: response.status,
-                statusText: response.statusText,
-            };
+        const responseHeaders = response.headers;
+        const getSetCookie = responseHeaders?.getSetCookie;
+        const combinedSetCookie = responseHeaders?.get("set-cookie");
+        const setCookies = typeof getSetCookie === "function"
+            ? getSetCookie.call(responseHeaders)
+            : combinedSetCookie
+                ? splitSetCookieHeader(combinedSetCookie)
+                : [];
+        const headersSubset = {};
+        for (const name of TRANSPORT_HEADER_ALLOWLIST) {
+            const value = responseHeaders?.get(name);
+            if (value !== null && value !== undefined) {
+                headersSubset[name] = value;
+            }
         }
         return {
             body: responseBody,
-            status: response.status,
-            statusText: response.statusText,
+            transport: {
+                status: response.status,
+                statusText: response.statusText,
+                setCookies,
+                headers: headersSubset,
+                ...(this.verboseTransport ? { requestHeadersSent: getRedactedRequestHeaders(headers) } : {}),
+                ...(responseHeaders?.get("content-type")
+                    ? { contentType: responseHeaders.get("content-type") }
+                    : {}),
+                ...(responseHeaders?.get("content-disposition")
+                    ? { contentDisposition: responseHeaders.get("content-disposition") }
+                    : {}),
+            },
+            responseUrl: response.url || finalUrl,
         };
     }
     get(path, options) {
