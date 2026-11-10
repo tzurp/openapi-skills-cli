@@ -35,8 +35,24 @@ const silentFlagRequested = process.argv.includes("--silent");
 program.name("openapi-skills")
     .description("A command‑line tool for working with OpenAPI/Swagger and GraphQL specs. Use it to parse specs into artifacts, explore API endpoints and root fields, validate requests, generate typed client metadata, and teach AI agents how to operate the CLI and write API tests and client code.")
     .version(pkg.version);
+function reportApiListError(error) {
+    logger.result(buildError(ErrorCode.CONFIG_ERROR, {
+        summary: "Failed to list installed APIs.",
+        message: toErrorMessage(error),
+        context: {},
+        nextCommand: "openapi-skills get-api-names",
+    }));
+    process.exitCode = 1;
+}
 async function guardApiName(apiName) {
-    const apiNames = await listApis().catch(() => []);
+    let apiNames;
+    try {
+        apiNames = await listApis();
+    }
+    catch (error) {
+        reportApiListError(error);
+        return false;
+    }
     if (apiNames.includes(apiName)) {
         return true;
     }
@@ -48,6 +64,40 @@ async function guardApiName(apiName) {
     }));
     process.exitCode = 1;
     return false;
+}
+async function resolveApiName(apiName) {
+    if (apiName !== undefined) {
+        return await guardApiName(apiName) ? apiName : undefined;
+    }
+    let apiNames;
+    try {
+        apiNames = await listApis();
+    }
+    catch (error) {
+        reportApiListError(error);
+        return undefined;
+    }
+    if (apiNames.length === 1) {
+        return apiNames[0];
+    }
+    if (apiNames.length === 0) {
+        logger.result(buildError(ErrorCode.MISSING_PARSED_API, {
+            summary: "No API is available.",
+            message: "No API is available in this project. Generate an API first, then retry.",
+            context: { api_names: apiNames },
+            nextCommand: "openapi-skills generate <openapi-source>",
+        }));
+        process.exitCode = 1;
+        return undefined;
+    }
+    logger.result(buildError(ErrorCode.API_SELECTION_REQUIRED, {
+        summary: "An API must be selected.",
+        message: `More than one API is available: ${apiNames.join(", ")}. Pass --api <apiName> to choose one.`,
+        context: { api_names: apiNames },
+        nextCommand: "openapi-skills get-api-names",
+    }));
+    process.exitCode = 1;
+    return undefined;
 }
 const banner = `
   \u001b[32m
@@ -266,7 +316,7 @@ generateCmd.agentMeta = {
 const listCmd = program
     .command("list")
     .description("List summarized operation objects for the specified API as JSON. Supports --filter, --tag, --resolved/--dereferenced, --index slicing, and --count for operation totals. Also supports OpenAPI‑only options (--path, --method) and the GraphQL‑only option (--root-type). At least one filter is required unless --index : is used intentionally. GraphQL APIs reject --method, --path, and --tag, and OpenAPI APIs reject --root-type.")
-    .requiredOption("--api <apiName>", "API name to use")
+    .option("--api <apiName>", "API name to use. Optional when exactly one API is installed.")
     .option("--count", "Return the number of operations after applying any list filters and index slicing. With no filters, returns the total operation count.")
     .option("--resolved, --dereferenced", "Show only operations that already have generated schema details saved.")
     .option("--path <path>", [
@@ -295,8 +345,8 @@ const listCmd = program
     .option("--root-type <rootType>", "Filter GraphQL root fields by root type (query, mutation, or subscription).")
     .option("--index <range>", "Slice the filtered results with inclusive Python-like range syntax, e.g. 0:10, 5:, :10, -1, or :")
     .action(async (options) => {
-    const apiName = options.api;
-    if (!(await guardApiName(apiName))) {
+    const apiName = await resolveApiName(options.api);
+    if (!apiName) {
         return;
     }
     try {
@@ -414,9 +464,9 @@ const listCmd = program
 listCmd.agentMeta = {
     name: "list",
     category: "Navigation",
-    usage: "openapi-skills list --api <apiName> [--count] [--resolved|--dereferenced] [--path <path>]... [--filter <pattern>] [--tag <tag>] [--method <method>] [--root-type <rootType>] [--index <range>]",
+    usage: "openapi-skills list [--api <apiName>] [--count] [--resolved|--dereferenced] [--path <path>]... [--filter <pattern>] [--tag <tag>] [--method <method>] [--root-type <rootType>] [--index <range>]",
     description: [
-        "List operation summaries for a parsed API as JSON.",
+        "List operation summaries for a parsed API as JSON. --api is optional only when exactly one API is installed.",
         "At least one filter is required. --index is treated as a filter input, so the command can run when only a slice is requested.",
         "Use --count to return the number of operations after filtering and slicing, or --resolved to show only operations that already have generated schema details saved.",
         "Filter usage differs by schema type: use --method, --path, and --tag for OpenAPI operations, use --root-type for GraphQL root fields, and use --filter and --index with either schema. Filtering is case-insensitive and supports:",
@@ -454,7 +504,7 @@ listCmd.agentMeta = {
         "If no operations match, outputs [] and prints a message to stderr."
     ].join("\n"),
     arguments: [
-        { name: "api", type: "string", required: true, flag: true, description: "API name to use." },
+        { name: "api", type: "string", required: false, flag: true, description: "API name to use; optional only when exactly one API is installed." },
         { name: "count", type: "flag", required: false, flag: true, description: "Return the number of operations after filtering and slicing." },
         { name: "resolved", type: "flag", required: false, flag: true, description: "Show only operations that already have generated schema details saved. Alias: --dereferenced." },
         { name: "path", type: "string[]", required: false, flag: true, description: "Filter operations by path structure." },
@@ -498,12 +548,12 @@ listCmd.agentMeta = {
 };
 const genClientSchemaCmd = program
     .command("generate-client-schema <operationId>")
-    .requiredOption("--api <apiName>", "API name to use")
+    .option("--api <apiName>", "API name to use. Optional when exactly one API is installed.")
     .option("--force", "Overwrite the cached <operationId> artifact file before generating metadata.")
     .description("Return structured metadata for client code generation for a specific operation. Use --force to overwrite the cached <operationId> artifact file before reading it.")
     .action(async (operationId, options) => {
-    const apiName = options.api;
-    if (!(await guardApiName(apiName))) {
+    const apiName = await resolveApiName(options.api);
+    if (!apiName) {
         return;
     }
     try {
@@ -524,11 +574,11 @@ const genClientSchemaCmd = program
 genClientSchemaCmd.agentMeta = {
     name: "generate-client-schema",
     category: "Code Generation",
-    usage: "openapi-skills generate-client-schema <operationId> --api <apiName> [--force]",
+    usage: "openapi-skills generate-client-schema <operationId> [--api <apiName>] [--force]",
     description: "Print structured metadata optimized for client code generation as pretty-printed JSON. Returns `response: null` for operations with no JSON response body, in which case the generated client should return `Promise<void>`. The cached artifact is reused unless --force is provided.",
     arguments: [
         { name: "operationId", type: "string", required: true, positional: true, description: "The operationId of the operation to inspect." },
-        { name: "api", type: "string", required: true, flag: true, description: "The API name as defined in .openapi-skills/config.json." },
+        { name: "api", type: "string", required: false, flag: true, description: "The API name as defined in .openapi-skills/config.json; optional only when exactly one API is installed." },
         { name: "force", type: "flag", required: false, flag: true, description: "Overwrite the cached artifact file before generating metadata." }
     ],
     examples: [
@@ -553,12 +603,12 @@ genClientSchemaCmd.agentMeta = {
 };
 const describeCmd = program
     .command("describe <operationId>")
-    .requiredOption("--api <apiName>", "API name to use")
+    .option("--api <apiName>", "API name to use. Optional when exactly one API is installed.")
     .option("--force", "Overwrite the cached <operationId> artifact file before printing the raw schema.")
     .description("describe → fallback for generate-client-schema. Use generate-client-schema first. Prints the complete raw schema for a specific operation as JSON, including all parameters, request body, and all response codes. The cached <operationId> artifact file is reused unless --force is provided, which overwrites the cached schema from the bundled API document before output.")
     .action(async (operationId, options) => {
-    const apiName = options.api;
-    if (!(await guardApiName(apiName))) {
+    const apiName = await resolveApiName(options.api);
+    if (!apiName) {
         return;
     }
     try {
@@ -585,7 +635,7 @@ const describeCmd = program
 describeCmd.agentMeta = {
     name: "describe",
     category: "Navigation",
-    usage: "openapi-skills describe <operationId> --api <apiName> [--force]",
+    usage: "openapi-skills describe <operationId> [--api <apiName>] [--force]",
     description: [
         "Fallback for generate-client-schema. Prints the complete raw schema for a specific operation as JSON, including all parameters, request body, and response codes. The cached artifact is reused unless --force is provided.",
         "",
@@ -593,7 +643,7 @@ describeCmd.agentMeta = {
     ].join("\n"),
     arguments: [
         { name: "operationId", type: "string", required: true, positional: true, description: "The operationId of the endpoint to describe." },
-        { name: "api", type: "string", required: true, flag: true, description: "The API name as defined in .openapi-skills/config.json." },
+        { name: "api", type: "string", required: false, flag: true, description: "The API name as defined in .openapi-skills/config.json; optional only when exactly one API is installed." },
         { name: "force", type: "flag", required: false, flag: true, description: "Overwrite the cached schema file before printing the raw schema." }
     ],
     examples: [
@@ -648,7 +698,7 @@ function getCookieTargetUrl(baseUrl, requestedUrl) {
 const getOperationCmd = program
     .command("get-operation <operationId>")
     .alias("get-operation-artifact")
-    .requiredOption("--api <apiName>", "API name to use")
+    .option("--api <apiName>", "API name to use. Optional when exactly one API is installed.")
     .option("--request", "Return request artifact for the operation.")
     .option("--response", "Return response artifact for the operation.")
     .option("--response-schema", "Return response-schema artifact for the operation. Inspect this first when the response shape is unknown.")
@@ -656,8 +706,8 @@ const getOperationCmd = program
     .option("--filter <expr>", "Filter the selected value using count, index, range, or <path>=<value> syntax (e.g. count, 0, 0:10, status=sold). Select path first with --get, then filter or slice the selected value.")
     .description("Return one stored operation artifact as JSON. Run `request` first for the same operationId so the artifact exists. Responses use {body, transport}; unqualified --get paths select body fields, while known transport fields such as setCookies and status select transport metadata. Legacy flat artifacts remain readable.")
     .action(async (operationId, options) => {
-    const apiName = options.api;
-    if (!(await guardApiName(apiName))) {
+    const apiName = await resolveApiName(options.api);
+    if (!apiName) {
         return;
     }
     const selection = resolveSelectedArtifact(options);
@@ -863,11 +913,11 @@ const getOperationCmd = program
 getOperationCmd.agentMeta = {
     name: "get-operation",
     category: "Navigation",
-    usage: "openapi-skills get-operation|get-operation-artifact <operationId> --api <apiName> [--request] [--response] [--response-schema] [--get body.<path>|transport.<path>] [--filter count|<index>|<range>|<path>=<value>]",
+    usage: "openapi-skills get-operation|get-operation-artifact <operationId> [--api <apiName>] [--request] [--response] [--response-schema] [--get body.<path>|transport.<path>] [--filter count|<index>|<range>|<path>=<value>]",
     description: "Return a stored operation artifact created by `openapi-skills request` as raw JSON. Responses use {body, transport}. Use --get body.<path> for contract fields and --get transport.<path> for HTTP metadata; unqualified paths remain compatible, including --get setCookies. Legacy flat artifacts remain readable.",
     arguments: [
         { name: "operationId", type: "string", required: true, positional: true, description: "The operationId whose stored artifact should be returned." },
-        { name: "api", type: "string", required: true, flag: true, description: "The API name as defined in .openapi-skills/config.json." },
+        { name: "api", type: "string", required: false, flag: true, description: "The API name as defined in .openapi-skills/config.json; optional only when exactly one API is installed." },
         { name: "request", type: "flag", required: false, flag: true, description: "Return request artifact for the operation." },
         { name: "response", type: "flag", required: false, flag: true, description: "Return response artifact for the operation." },
         { name: "response-schema", type: "flag", required: false, flag: true, description: "Return response-schema artifact for the operation. Inspect this first when the response shape is unknown." },
@@ -908,7 +958,7 @@ getOperationCmd.agentMeta = {
 const requestCmd = program
     .command("request <operationId...>")
     .description("Make a live HTTP request for a specific operation, or prepare a multi-step request scenario without executing requests. Supports: --validate (validate only the response against the schema after the request is sent; it does not validate request bodies or guarantee a response exists), --force (refresh operation schema and regenerate request artifact), --force-request (regenerate only request artifact from the cached operation schema), --update-request (patch request artifact using flattened dot-notation keys; binary fields can be file paths or {kind:'file', path,...} descriptors), --update-request-encoded (patch request artifact using base64url-encoded JSON), --omit-empty (remove empty-string values from schema-optional request fields before sending), --header (add headers), --header-encoded (add headers using base64url-encoded JSON).")
-    .requiredOption("--api <apiName>", "API name to use")
+    .option("--api <apiName>", "API name to use. Optional when exactly one API is installed.")
     .option("--validate", "Validate only the response against the schema after the request is sent. Does not validate the request body or guarantee a response exists.")
     .option("--omit-empty", "For single-operation requests, remove empty-string values from schema-optional fields before sending and persist the cleaned artifact.")
     .option("--force", "Refresh the operation schema and overwrite the request artifact with defaults.")
@@ -949,8 +999,8 @@ const requestCmd = program
     .option("--no-cookie-jar", "Do not load, send, or update cookies for this request.")
     .option("--verbose-transport", "Include the request headers passed to fetch in transport metadata, with sensitive values redacted.")
     .action(async (operationIds, options) => {
-    const apiName = options.api;
-    if (!(await guardApiName(apiName))) {
+    const apiName = await resolveApiName(options.api);
+    if (!apiName) {
         return;
     }
     if (operationIds.length > 1) {
@@ -1285,9 +1335,9 @@ const requestCmd = program
 requestCmd.agentMeta = {
     name: "request",
     category: "Validation",
-    usage: "openapi-skills request <operationId...> --api <apiName> [--validate] [--force] [--force-request] [--update-request <json>] [--update-request-encoded <base64url>] [--omit-empty] [--header <json>] [--header-encoded <base64url>] [--no-cookie-jar] [--verbose-transport]",
+    usage: "openapi-skills request <operationId...> [--api <apiName>] [--validate] [--force] [--force-request] [--update-request <json>] [--update-request-encoded <base64url>] [--omit-empty] [--header <json>] [--header-encoded <base64url>] [--no-cookie-jar] [--verbose-transport]",
     description: [
-        "Make a live HTTP request for an operation, or prepare a multi-step request scenario without executing requests.",
+        "Make a live HTTP request for an operation, or prepare a multi-step request scenario without executing requests. --api is optional only when exactly one API is installed.",
         "When multiple operationIds are supplied, the command enters prepare-only mode and refreshes request artifact templates for the scenario.",
         "With --validate, validate only the response against the schema after the request is sent.",
         "With --force, refresh the operation schema and regenerate the request artifact from defaults.",
@@ -1296,7 +1346,7 @@ requestCmd.agentMeta = {
     ].join(" "),
     arguments: [
         { name: "operationId", type: "string[]", required: true, positional: true, description: "One or more operationIds to invoke. Multiple values switch the command into prepare-only mode for a multi-step scenario." },
-        { name: "api", type: "string", required: true, flag: true, description: "The API name as defined in .openapi-skills/config.json." },
+        { name: "api", type: "string", required: false, flag: true, description: "The API name as defined in .openapi-skills/config.json; optional only when exactly one API is installed." },
         { name: "validate", type: "flag", required: false, flag: true, description: "Validate only the response against the schema after the request is sent. Does not validate the request body or guarantee a response exists." },
         { name: "force", type: "flag", required: false, flag: true, description: "Refresh the operation schema and overwrite the request artifact with defaults." },
         { name: "force-request", type: "flag", required: false, flag: true, description: "Force overwrite only the request artifact with defaults from the cached operation schema; does not refresh the operation schema. If used with --force, --force behavior applies." },
@@ -1339,7 +1389,7 @@ requestCmd.agentMeta = {
 };
 const setEnvCmd = program
     .command("set-env")
-    .requiredOption("--api <apiName>", "API name to use")
+    .option("--api <apiName>", "API name to use. Optional when exactly one API is installed.")
     .option("--base-url <url>", "Base URL for the API environment.")
     .option("--auth <json>", "Authentication headers as a JSON string.")
     .option("--auth-encoded <base64url>", "Authentication headers as base64url-encoded JSON. Use this when a shell or agent may strip quotes from literal JSON.")
@@ -1360,8 +1410,8 @@ const setEnvCmd = program
     "  set-env --api petstore --var userId=123"
 ].join("\n"))
     .action(async (options) => {
-    const apiName = options.api;
-    if (!(await guardApiName(apiName))) {
+    const apiName = await resolveApiName(options.api);
+    if (!apiName) {
         return;
     }
     const providedBaseUrl = typeof options.baseUrl === "string" ? options.baseUrl.trim() : "";
@@ -1482,10 +1532,10 @@ const setEnvCmd = program
 setEnvCmd.agentMeta = {
     name: "set-env",
     category: "Configuration",
-    usage: "openapi-skills set-env --api <apiName> [--base-url <url>] [--auth <json>] [--auth-encoded <base64url>] [--var key=value] [--clear-cookies]",
+    usage: "openapi-skills set-env [--api <apiName>] [--base-url <url>] [--auth <json>] [--auth-encoded <base64url>] [--var key=value] [--clear-cookies]",
     description: "Set or update the runtime environment for a parsed API. Persists baseUrl, auth headers, and named vars in config.json; --clear-cookies removes saved cookies.",
     arguments: [
-        { name: "api", type: "string", required: true, flag: true, description: "The API name as defined in .openapi-skills/config.json." },
+        { name: "api", type: "string", required: false, flag: true, description: "The API name as defined in .openapi-skills/config.json; optional only when exactly one API is installed." },
         { name: "base-url", type: "string", required: false, flag: true, description: "Base URL for the API environment." },
         { name: "auth", type: "json", required: false, flag: true, description: "Authentication headers as a JSON object." },
         { name: "auth-encoded", type: "string", required: false, flag: true, description: "Authentication headers as base64url-encoded JSON." },
@@ -1516,7 +1566,7 @@ setEnvCmd.agentMeta = {
 };
 const getEnvCmd = program
     .command("get-env")
-    .requiredOption("--api <apiName>", "API name to use")
+    .option("--api <apiName>", "API name to use. Optional when exactly one API is installed.")
     .option("--base-url", "Include baseUrl in output")
     .option("--auth", "Include auth headers in output")
     .option("--cookie", "Return the applicable Cookie header value for explicit forwarding.")
@@ -1529,8 +1579,8 @@ const getEnvCmd = program
 })
     .description("Read API environment configuration and saved cookie data. Returns all values unless a specific field is requested via flags; cookie values are secrets.")
     .action(async (options) => {
-    const apiName = options.api;
-    if (!(await guardApiName(apiName))) {
+    const apiName = await resolveApiName(options.api);
+    if (!apiName) {
         return;
     }
     try {
@@ -1600,10 +1650,10 @@ const getEnvCmd = program
 getEnvCmd.agentMeta = {
     name: "get-env",
     category: "Configuration",
-    usage: "openapi-skills get-env --api <apiName> [--base-url] [--auth] [--cookie] [--cookie-for <operationId> | --cookie-for-url <url>] [--cookies]",
+    usage: "openapi-skills get-env [--api <apiName>] [--base-url] [--auth] [--cookie] [--cookie-for <operationId> | --cookie-for-url <url>] [--cookies]",
     description: "Read environment configuration for an API. --cookie returns a ready-to-forward Cookie header for the configured base URL; --cookie-for resolves an operation's request URL; --cookie-for-url scopes it to an explicit URL on the configured API origin. --cookies returns cookie names and scope metadata without values.",
     arguments: [
-        { name: "api", type: "string", required: true, flag: true, description: "The API name as defined in .openapi-skills/config.json." },
+        { name: "api", type: "string", required: false, flag: true, description: "The API name as defined in .openapi-skills/config.json; optional only when exactly one API is installed." },
         { name: "cookie", type: "flag", required: false, flag: true, description: "Return the applicable Cookie header value for explicit forwarding. Treat it as secret." },
         { name: "cookie-for", type: "string", required: false, flag: true, description: "Resolve this operation's request URL and return cookies applicable to it. Treat the result as secret." },
         { name: "cookie-for-url", type: "string", required: false, flag: true, description: "Scope the Cookie header to an explicit URL on this API's configured origin." },

@@ -1,6 +1,7 @@
 export var ErrorCode;
 (function (ErrorCode) {
     ErrorCode["UNKNOWN_API"] = "UNKNOWN_API";
+    ErrorCode["API_SELECTION_REQUIRED"] = "API_SELECTION_REQUIRED";
     ErrorCode["MISSING_FILTER_ARGUMENT"] = "MISSING_FILTER_ARGUMENT";
     ErrorCode["INVALID_FILTER_SYNTAX"] = "INVALID_FILTER_SYNTAX";
     ErrorCode["SCHEMA_TYPE_MISMATCH"] = "SCHEMA_TYPE_MISMATCH";
@@ -23,6 +24,10 @@ export const RemediationTemplates = {
     [ErrorCode.UNKNOWN_API]: {
         reason: "The API name is not registered in .openapi-skills/config.json.",
         nextCommandHint: "Run 'openapi-skills get-api-names' to list available APIs, then use the correct name.",
+    },
+    [ErrorCode.API_SELECTION_REQUIRED]: {
+        reason: "More than one API is available, so an API name must be selected explicitly.",
+        nextCommandHint: "Pass --api <apiName> using one of the listed API names.",
     },
     [ErrorCode.MISSING_PARSED_API]: {
         reason: "No APIs have been parsed yet. The workspace is empty.",
@@ -95,6 +100,7 @@ export const RemediationTemplates = {
 };
 export const ErrorCategories = {
     [ErrorCode.UNKNOWN_API]: "usage",
+    [ErrorCode.API_SELECTION_REQUIRED]: "usage",
     [ErrorCode.MISSING_FILTER_ARGUMENT]: "usage",
     [ErrorCode.INVALID_FILTER_SYNTAX]: "usage",
     [ErrorCode.SCHEMA_TYPE_MISMATCH]: "usage",

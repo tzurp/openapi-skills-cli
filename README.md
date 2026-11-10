@@ -124,6 +124,11 @@ This creates:
     schemas/
 ```
 
+For single-API commands such as `list`, `request`, `get-env`, and `set-env`,
+`--api` may be omitted when exactly one API is installed. If no API is
+available, generate one first. If multiple APIs are installed, the CLI lists
+their names and asks you to pass `--api <apiName>`.
+
 ### Explore the API manually
 
 ```bash

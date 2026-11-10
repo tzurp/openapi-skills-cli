@@ -64,6 +64,7 @@ When you need CLI help as an agent, use `openapi-skills --help --silent` so the 
    - Use the CLI's upload support directly instead of inventing ad-hoc body shapes.
 
 Fast defaults:
+- For single-API commands, `--api` may be omitted only when exactly one API is installed. If the CLI reports multiple APIs, pass `--api <apiName>` using one of the listed names; never guess which API to use.
 - `openapi-skills request <operationId> --api <apiName>`
 - `openapi-skills get-operation <operationId> --api <apiName> --request`
 - `openapi-skills get-operation-artifact <operationId> --api <apiName> --request`
