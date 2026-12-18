@@ -1,49 +1,122 @@
-
 # OpenAPI Skills
 
-### Give AI agents focused schema results instead of repeatedly providing full API specifications—through the same CLI developers use.
+## Not another AI wrapper around APIs.
 
-OpenAPI Skills is an OpenAPI and GraphQL CLI with a Skill bundle that teaches compatible agents to use its schema-backed commands. API specifications can be large, while a task may need only one operation. Reinterpreting the entire document uses context on unrelated details and can lead to missed constraints or guesses. OpenAPI Skills turns schemas into CLI-accessible artifacts, so developers and agents can inspect the same operation details, prepare requests from the contract, and validate schemas. This can reduce repeated context and guesswork and improve accuracy; the impact depends on the task.
+OpenAPI Skills is a deterministic, schema-centered CLI that gives developers and AI agents a shared way to explore, understand, test, and use APIs.
+
+**Work directly from OpenAPI and GraphQL schemas.** Discover operations, inspect endpoints, execute live requests, validate contracts, and generate reusable artifacts without manually rebuilding API collections or repeatedly feeding entire specifications to AI agents.
+
+**One API contract. One CLI. For developers and AI agents.**
 
 **Status:** Actively maintained · **License:** Apache-2.0 ([LICENSE](./LICENSE))
 
 ![Legacy downloads](https://img.shields.io/badge/Legacy%20downloads-5347-blue)
+
 ![Current npm downloads](https://img.shields.io/badge/dynamic/json?url=https://api.npmjs.org/downloads/point/2020-01-01:2030-01-01/@tzurp/openapi-skills&query=$.downloads&label=Current%20downloads&color=blue)
 
 ![OpenAPI Skills CLI](https://raw.githubusercontent.com/tzurp/images/refs/heads/main/openapi-skills.png)
 
+---
+
 ## Why OpenAPI Skills?
 
-The OpenAPI schema is the contract. OpenAPI Skills parses it into local artifacts and exposes operation details through CLI commands. Its Skill bundle teaches compatible agents to use those same commands and schema-derived results, rather than reconstructing API behavior from a prompt. Developers can inspect the same details, reproduce a workflow, and validate against the contract. That shared path reduces guesswork and makes results easier to check.
+OpenAPI and GraphQL schemas already contain everything needed to understand and work with an API.
+
+The challenge is that developers often end up:
+
+- Searching through large schema files
+- Rebuilding requests manually
+- Creating API collections before they can start testing
+- Repeatedly supplying the same schema to AI tools
+- Maintaining separate workflows for humans and automation
+
+OpenAPI Skills creates a single schema-backed workflow that works for both developers and AI agents.
 
 ```text
-            OpenAPI schema
-                  │
-                  ▼
-            OpenAPI Skills
-            ┌─────┴─────┐
-            ▼           ▼
-       Developer     AI agent
+          API Schema
+               │
+               ▼
+        OpenAPI Skills
+        ┌──────┴──────┐
+        ▼             ▼
+   Developer      AI Agent
 ```
+
+The API contract becomes the source of truth for exploration, requests, validation, automation, and code generation.
+
+---
+
+## Get Started in Seconds
+
+Install the Free CLI:
+
+```bash
+npm install -g @tzurp/openapi-skills
+```
+
+Generate API artifacts directly from an OpenAPI specification:
+
+```bash
+openapi-skills generate https://petstore.swagger.io/v2/swagger.json --base-url=https://petstore.swagger.io/v2 --rename petstore
+```
+
+Explore your API:
+
+```bash
+openapi-skills list --api petstore --method GET
+```
+
+From API specification to executable requests. No collections to maintain. No GUI required.
+
+[Explore the full Quick Start](#quick-start)
+
+---
+
+## How Is OpenAPI Skills Different From Postman?
+
+Postman is excellent for graphical API exploration, testing, and team collaboration.
+
+OpenAPI Skills takes a different approach: **start with the API contract and work directly from your terminal or AI agent.**
+
+Instead of building and maintaining API collections, use your OpenAPI specification to discover operations, inspect schemas, execute requests, and generate reusable artifacts.
+
+### Where OpenAPI Skills Shines
+
+- **Schema-first:** Work directly from OpenAPI contracts.
+- **CLI-first:** Explore and execute requests without opening a GUI.
+- **Agent-ready:** Give AI agents focused, schema-backed operation details.
+- **Reusable:** Keep generated API artifacts in your development workspace.
+- **Lightweight workflow:** Get started without manually building API collections.
+
+Already using Postman? Keep using it.
+
+Use OpenAPI Skills alongside your existing tools to explore, execute, and automate API workflows directly from the contract, through the same CLI developers and AI agents share.
+
+---
 
 ## Features
 
-- Explore operations by method, path, tag, or keyword
-- Describe endpoints with full request/response details
-- Prepare and send live API requests from OpenAPI schemas—no Postman collections or code required.
-- Cookie jar support for managing cookies across requests
-- Parse OpenAPI 2.0/3.0.x and GraphQL schemas
-- Generate artifacts (`endpoints.json`, `schemas/`)
-- Work with multiple API schemas simultaneously (stored under: .openapi-skills/<apiName>/ directory)
-- Validate schemas and API responses against response schemas
-- Build multi-step scenarios
-- Skill bundle for agent-driven workflows (code, tests, clients, docs)
+- **Explore APIs:** Discover operations by method, path, tag, or keyword across OpenAPI 2.0/3.0.x and GraphQL schemas.
+- **Inspect endpoints:** Understand parameters, request bodies, headers, and response schemas.
+- **Execute live requests:** Generate, customize, and reuse schema-backed requests without maintaining API collections.
+- **Validate contracts:** Identify issues in OpenAPI specifications.
+- **Generate artifacts:** Create reusable operation metadata and schema files.
+- **Manage cookies:** Store and retrieve cookies across API requests.
+- **Work with multiple APIs:** Manage separate schema workspaces simultaneously.
+- **Enable AI agents:** Provide operation-focused context for code generation, tests, documentation, and multi-step workflows.
 
-## Free vs. Pro: Choosing the right tool for your workflow
+---
 
-The Free CLI covers schema exploration and everyday API workflows. [OpenAPI Skills Pro](https://github.com/tzurp/openapi-skills-pro) adds OpenAPI 3.1, code-first generation, response validation, version comparison, mock servers, interactive documentation, auto cookies injection and more.
+## Choose the Right Version for You
+
+**Start free. Explore, understand, test, and automate APIs without unnecessary setup.**
+
+The Free CLI handles everyday API workflows, including live requests, schema exploration, validation, and AI-agent integration.
+
+Need more advanced capabilities? [OpenAPI Skills Pro](https://github.com/tzurp/openapi-skills-pro) extends the same workflow with mock servers, response validation, schema diffing, interactive documentation, and code-first generation.
 
 ### Comparison Table
+
 | **Scenario / Workflow** | **Free CLI** | **Pro CLI** |
 | --- | --- | --- |
 | **Explore OpenAPI & GraphQL schemas** | ✔ Explore OpenAPI 2.0 / 3.0.x & GraphQL schemas | ✔ Same, with OpenAPI 3.1 support |
@@ -57,172 +130,255 @@ The Free CLI covers schema exploration and everyday API workflows. [OpenAPI Skil
 | **Compare API responses with response schemas** | — | ✔ Validate API responses against their OpenAPI response schemas |
 | **Schema diffing / version comparison** | — | ✔ Operation‑level diffing & breaking‑change detection |
 | **Code‑first OpenAPI generation** | — | ✔ Bootstrap OpenAPI from annotated source code |
-| **Distribution** | ``npm install -g`` | Native installers (Windows/macOS/Linux) |
+| **Distribution** | `npm install -g` | Native installers (Windows/macOS/Linux) |
 
-## Quick start
+---
 
-### Install the CLI
+**Ready to get started?**
+
+[Install the Free CLI](#quick-start) | [Explore OpenAPI Skills Pro](https://github.com/tzurp/openapi-skills-pro)
+
+---
+
+## Quick Start
+
+Install the CLI:
 
 ```bash
 npm install -g @tzurp/openapi-skills
 ```
 
-### Install the Skill
+Install the Skill bundle:
 
 ```bash
 openapi-skills install --skills
-openapi-skills install --skills --global
 ```
-Choose a supported skill location in the prompt: `.cursor/skills/`, `.agent/skills/`, `.claude/skills/`, `.github/skills/`, or a custom path.
 
-### Generate artifacts from a schema
+Or install globally:
 
 ```bash
-openapi-skills generate https://petstore.swagger.io/v2/swagger.json --base-url=https://petstore.swagger.io/v2 --rename petstore
+openapi-skills install --skills --global
+```
+
+Supported locations include:
+
+- `.cursor/skills/`
+- `.github/skills/`
+- `.claude/skills/`
+- `.agent/skills/`
+- Custom locations
+
+---
+
+### Generate Artifacts From a Schema
+
+```bash
+openapi-skills generate https://petstore.swagger.io/v2/swagger.json \
+  --base-url=https://petstore.swagger.io/v2 \
+  --rename petstore
 ```
 
 This creates:
 
-```
+```text
 .openapi-skills/
   petstore/
     endpoints.json
     schemas/
 ```
 
-For single-API commands such as `list`, `request`, `get-env`, and `set-env`,
-`--api` may be omitted when exactly one API is installed. If no API is
-available, generate one first. If multiple APIs are installed, the CLI lists
-their names and asks you to pass `--api <apiName>`.
+Once generated, you can immediately:
 
-### Explore the API manually
+- Discover operations
+- Explore schemas
+- Inspect endpoints
+- Build requests
+- Execute API calls
+- Validate contracts
+
+without manually searching through the specification.
+
+---
+
+### Explore an API
+
+List operations:
 
 ```bash
 openapi-skills list --api petstore --method POST --index 0:10
+```
+
+Filter operations:
+
+```bash
 openapi-skills list --api petstore --method GET --path /pet --tag pet
+```
+
+Describe an operation:
+
+```bash
 openapi-skills describe addPet --api petstore
 ```
 
-### Prepare and execute a request manually
+---
+
+### Execute Requests
+
+Create and execute a request:
 
 ```bash
-openapi-skills request addPet --api petstore --force --update-request '{"body.id":1,"body.name":""}' --omit-empty
+openapi-skills request addPet \
+  --api petstore \
+  --force \
+  --update-request '{"body.id":1,"body.name":"Fluffy"}' \
+  --omit-empty
 ```
 
 Use `--force-request` to reset only the request artifact from the cached operation schema. `--force` refreshes both the operation schema and the request artifact.
 
-`--omit-empty` removes empty-string values from optional fields using the operation schema; required fields and other values are preserved.
+Use `--omit-empty` to remove optional fields containing empty strings while preserving required fields.
 
-To intentionally remove a specific field, use `"__delete__"` as that field's value with a JSON update option.
-> 💡 **Tip for human users**
->
-> **You can also edit the request artifact directly for an operation, then run `openapi-skills request` again without `--force`**.
-The response is saved in the same folder as the request:
+OpenAPI Skills builds requests directly from the API schema, helping keep requests aligned with the contract.
+
+Responses are stored alongside request artifacts:
 
 ```text
 .openapi-skills/
 └── petstore/
     └── schemas/
-        └── getPetById/
-            ├── request.json   ⟵ 💡Edit this request
-            └── response.json  ⟵ Response is saved here
+        └── addPet/
+            ├── request.json  ⟵ 💡CLI-managed; human-editable
+            └── response.json ⟵ Saved API response
 ```
 
-### Cookie handling
+Request artifacts can be edited directly by human users when needed. AI agents must manage requests exclusively through CLI commands.
 
-Cookies received from responses are saved per API, but are not automatically attached to later requests. Retrieve an applicable `Cookie` header with `openapi-skills get-env --api <apiName> --cookie-for <operationId>` and pass it with `request --header`. Use `openapi-skills set-env --api <apiName> --clear-cookies` to clear the saved cookies.
+---
 
-### Validate the schema
+### Cookie Handling
+
+Cookies received from responses are stored per API. In the Free CLI, retrieve the appropriate Cookie header and attach it manually to subsequent requests. OpenAPI Skills Pro supports automatic cookie injection.
+
+Retrieve a cookie header:
+
+```bash
+openapi-skills get-env --api petstore --cookie-for getPetById
+```
+
+Clear cookies:
+
+```bash
+openapi-skills set-env --api petstore --clear-cookies
+```
+
+---
+
+### Validate Schemas
 
 ```bash
 openapi-skills generate --validate https://petstore.swagger.io/v2/swagger.json
 ```
 
+Validate API contracts before using them in development, CI pipelines, automation workflows, or AI Agent integrations.
+
 ---
 
-## Example agent request
+## AI Agent Integration
 
-With the Skill bundle installed, a compatible agent can use the CLI to carry out a request such as:
+OpenAPI Skills includes a Skill bundle that teaches compatible AI agents how to use the CLI through natural language.
 
-```
-In Agent mode write: /openapi-skills make live request to addPet with name "Fluffy" using the schema https://petstore.swagger.io/v2/swagger.json and base url https://petstore.swagger.io/v2
+Instead of reconstructing API behavior from prompts, agents work directly with schema-derived information.
+
+Agents can:
+
+- Explore APIs
+- Discover operations
+- Generate code
+- Create tests
+- Execute requests
+- Validate contracts
+- Build workflows
+- Generate documentation
+
+### Example Agent Request
+
+```text
+/openapi-skills make a live request to addPet with name "Fluffy"
+using the schema https://petstore.swagger.io/v2/swagger.json
+and base URL https://petstore.swagger.io/v2
 ```
 
 The agent can:
 
-- Parse the schema  
-- Generate artifacts  
-- Index endpoints  
-- Prepare the request  
-- Set `"name": "Fluffy"`  
-- Execute it live  
-- Show the response.
+1. Parse the schema
+2. Generate artifacts
+3. Locate the operation
+4. Build a valid request
+5. Execute the API call
+6. Return the response
 
-### Example questions you can ask the Skill if you feel stuck
+### Example Questions
 
-You can always ask the skill question to progress in your work. For example:
- - `/openapi-skills what can you do?`
- - `/openapi-skills how do I add an auth token to a live request?`
+```text
+/openapi-skills what can you do?
+
+/openapi-skills describe addPet
+
+/openapi-skills show me the first POST operation
+
+/openapi-skills how do I add an auth token to a request?
+```
 
 ---
 
-## AI agent integration
+#### AI Agent Examples
 
-The Skill bundle teaches compatible AI agents how to operate this API CLI using natural-language instructions. Agents can:
+| Natural Language Request | Result |
+| --- | --- |
+| Make a live request to addPet with name Fluffy | Executes request |
+| Show me the first POST operation | Lists matching endpoints |
+| Describe addPet | Displays operation details |
+| Validate this API schema | Executes schema validation |
+| Create a Playwright API test for addPet | Generates Playwright test |
+| Build a TypeScript client | Generates typed client code |
+| Create add, fetch, delete workflow | Builds multi-step scenario |
 
-- Explore OpenAPI and GraphQL schemas and API operations
-- Generate client code, tests, documentation, and other artifacts
-- Prepare and execute live API requests
-- Validate schemas and API responses
-- Build multi-step API workflows
+---
 
-### AI agent examples
+## Video Demo
 
-| Natural language request | CLI/Skill executed |
-|--------------------------|--------------------|
-| "Make a live request to addPet with name Fluffy." | Live API call via `request --update-request` |
-| "Show me the first POST operation." | Explore endpoints via `list` |
-| "Describe the addPet operation." | Operation breakdown via `describe` |
-| "Validate this API schema." | Schema validation via `generate --validate` |
-| "Generate a Jest test for addPet." | Agent writes full Jest test using CLI metadata |
-| "Create a Playwright API test for addPet." | Agent generates Playwright test using endpoint + schema |
-| "Build a TypeScript API client for this API." | Agent generates typed client functions + models |
-| "Create a 3-step scenario: add, fetch, delete pet." | Multi-step workflow via `request` |
+Watch OpenAPI Skills in action:
 
-Agents combine CLI output with code generation to produce:
-- typed API clients  
-- integration & contract tests  
-- Playwright API tests  
-- mocks & fixtures  
-- multi-step workflows  
-- documentation  
+https://github.com/tzurp/openapi-skills-cli/releases/tag/video
 
-## 🎥 Video demo
-
-A short video clip demonstrating the CLI in action is available here:
-
-[https://github.com/tzurp/openapi-skills-cli/releases/tag/video](https://github.com/tzurp/openapi-skills-cli/releases/tag/video)
+---
 
 ## Support
 
-If you run into issues or have questions:
+- GitHub Issues: https://github.com/tzurp/openapi-skills-cli/issues
+- Email: support@bedekbyte.com
 
-- Report bugs or request features via GitHub Issues: [https://github.com/tzurp/openapi-skills-cli/issues](https://github.com/tzurp/openapi-skills-cli/issues)
-- General questions can be sent directly to: [tzur.paldi@outlook.com](mailto:tzur.paldi@outlook.com)
-- Check CLI help for up-to-date usage:
-  ```bash
-  openapi-skills --help
-  openapi-skills <command> --help
-  ```
+CLI help:
 
-> **✨TIP**
->
-> When opening an issue or sending an email, include the CLI version, the command you ran, and any relevant logs or schema snippets.
+```bash
+openapi-skills --help
+openapi-skills <command> --help
+```
 
-> OpenAPI Skills is not another AI wrapper around APIs. It is a deterministic, schema-centered CLI that gives humans and AI agents a shared way to work with APIs.
+---
 
 ## Links
 
-- npm package: [https://www.npmjs.com/package/@tzurp/openapi-skills](https://www.npmjs.com/package/@tzurp/openapi-skills)
-- GitHub repository: [https://github.com/tzurp/openapi-skills-cli](https://github.com/tzurp/openapi-skills-cli)
-- Bedekbyte: [https://www.bedekbyte.com](https://www.bedekbyte.com)
+- npm: https://www.npmjs.com/package/@tzurp/openapi-skills
+- GitHub: https://github.com/tzurp/openapi-skills-cli
+- Bedekbyte: https://www.bedekbyte.com
+
+---
+
+## Ready for More?
+
+The Free CLI is just the beginning.
+
+When your workflows require OpenAPI 3.1, mock servers, response validation, schema diffing, interactive documentation, or code-first generation, OpenAPI Skills Pro extends the same schema-centered approach.
+
+[Explore OpenAPI Skills Pro](https://github.com/tzurp/openapi-skills-pro)
