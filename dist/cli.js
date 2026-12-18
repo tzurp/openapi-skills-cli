@@ -25,10 +25,10 @@ import { buildCookieHeader, clearCookieJar, loadCookieJar, summarizeCookieJar } 
 import { buildError, buildSuccess } from "./helper/error-formatter.js";
 import { ErrorCode } from "./helper/error-codes.js";
 import { isTypeScriptUnavailableError, typescriptInstallCommand } from "./helper/graphql.js";
+import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const pkg = require("../package.json");
 const url = pkg.repository.url;
-await checkForUpdateOncePerTerminalSession(pkg.version);
 const openapiToSkillsDir = getOpenapiToSkillsDir();
 const program = new Command();
 const silentFlagRequested = process.argv.includes("--silent");
@@ -1818,5 +1818,11 @@ removeApiCmd.agentMeta = {
     filesWritten: ["config.json"]
 };
 export { program };
-program.parse(process.argv);
+export async function runCli() {
+    await checkForUpdateOncePerTerminalSession(pkg.version);
+    program.parse(process.argv);
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+    void runCli();
+}
 //# sourceMappingURL=cli.js.map

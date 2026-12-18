@@ -35,3 +35,4 @@ declare module "commander" {
 }
 declare const program: Command;
 export { program };
+export declare function runCli(): Promise<void>;

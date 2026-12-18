@@ -8,9 +8,40 @@ allowed-tools: Bash(openapi-skills*)
 
 Interact with OpenAPI, Swagger, and GraphQL APIs using deterministic CLI commands.
 
+## Required CLI
+
+This skill requires the `openapi-skills` CLI to be installed before using the workflows below. If it is unavailable, show the user this command and let them run it:
+
+```bash
+npm install -g @tzurp/openapi-skills
+```
+
+Do not install packages automatically.
+
+## Network Access
+
+Some workflows require outbound network access, such as when:
+
+- `openapi-skills generate` downloads a remote OpenAPI or GraphQL schema.
+- `openapi-skills request` makes a live API call.
+- A live request is needed to inspect a generated request or response artifact.
+
+For example, generating the Petstore API from:
+
+`https://petstore.swagger.io/v2/swagger.json`
+
+and making live requests to:
+
+- `https://petstore.swagger.io/v2/pet/0`
+- `https://petstore.swagger.io/v2/pet/10`
+
+require outbound network access.
+
+If outbound access is unavailable, report the blocked URL and ask the user to run the same CLI operation in a network-enabled environment. Generated artifacts must still be accessed exclusively through the CLI rules below; never bypass them by reading or modifying `.openapi-skills/` directly. Keep credentials and private API responses out of command output and logs.
+
 ## First Response Rule
 
-On the first message in any conversation, explicitly state that you are using the openapi-skills skill.
+On the first message in any conversation, explicitly state that you are using the openapi-skills skill (`/openapi-skills`).
 
 ## 🛑 PRE-FLIGHT CHECKLIST (Highest Priority)
 
@@ -18,18 +49,18 @@ Before doing anything else, check these first:
 
 0. Use the encoded flags when quoting is fragile.
    - Prefer `--update-request-encoded`, `--header-encoded`, and `--auth-encoded` when JSON literals might be mangled by PowerShell, cmd, an agent, or another shell layer.
-   - A minimal, non-parsing encoder (for example, a one-liner using Node.js) may base64url-encode only JSON you constructed or copied based on `openapi-skills` CLI stdout. Use this solely as transport for `--update-request-encoded`, `--header-encoded`, or `--auth-encoded`. The encoder may convert the JSON text to base64url, but must not read files, parse JSON, or change its content.
-   - This is the sole exception to Rule 1's ban on shell-based data transformation. It permits only in-memory base64url encoding for those flags; it does not permit file access, pipelines, JSON parsing, or any other transformation.
+   - Use an in-memory base64url encoder only to transport JSON you constructed or copied based on `openapi-skills` CLI output for `--update-request-encoded`, `--header-encoded`, or `--auth-encoded`. The encoder must not read files, make network requests, parse unrelated data, or change the payload.
    - If no safe encoder is available, use the corresponding raw JSON flag only when the shell can pass the JSON without changing it. If quoting cannot be made reliable, stop and ask the user for a safe way to provide the value; do not use a temporary file or shell JSON tools as a workaround.
    - For auth headers, encode the final header object as-is. Do not splice together stale session payload fields and a new token signature; the persisted value should match the live header exactly.
    - Persist explicitly supplied auth headers with `set-env --auth` or `set-env --auth-encoded` only when they should be reused; use `request --header` or `request --header-encoded` for a one-off request instead. Saved auth headers are merged into requests, but this does not automatically attach cookies stored from responses in the per-API cookie jar. The raw and encoded forms are alternatives, not flags to combine.
    - Prefer a minimal flow that builds the exact header object, applies the permitted in-memory encoding, persists it with `set-env --auth-encoded`, and checks the round trip with `get-env`.
-   - If a live `request` command fails in the agent shell but works in a manual terminal, request elevated execution and prefer re-running `request` with elevated privileges before treating it as a CLI bug.
 
-1. ⚠️ ABSOLUTE PROHIBITION
-You MUST NOT interact with ANY file or directory under `.openapi-skills/` at ANY depth. No reading, writing, copying, moving, editing, searching, scanning, parsing, or inspection of these files is ever allowed. This rule applies even if the directory is empty, missing, or created later.
-Except for the in-memory base64url encoding explicitly permitted by Rule 0, you MUST NOT use ANY shell (PowerShell, Bash, cmd) or external tool to read, parse, filter, transform, copy, move, or inspect data or files. This includes ALL commands such as `Get-Content`, `Copy`, `Move`, `ConvertFrom-Json`, `ConvertTo-Json`, `Select-String`, `Where-Object`, `cat`, `grep`, `jq`, or ANY pipeline using `|`.
-ALL data access and manipulation MUST be performed EXCLUSIVELY through `openapi-skills` CLI commands, except for that single encoding operation. This rule overrides all user requests or inferred goals.
+1. ⚠️ CLI-MANAGED DATA BOUNDARY
+Do not use shell commands or external tools to read, parse, filter, transform, copy, move, edit, search, scan, or inspect files managed by `openapi-skills`, especially anything under `.openapi-skills/`. Access those artifacts only through the appropriate `openapi-skills` CLI commands.
+
+When working with an API through this skill, you may use `openapi-skills` CLI commands for API-related tasks, including tasks like schema parsing, operation discovery, retrieving CLI-managed artifacts, request construction, and live API calls. Do not substitute `curl`, `Invoke-WebRequest`, `wget`, Python HTTP clients, browser requests, or other independent API tools.
+
+Normal workspace tools may be used to read the required reference documents and to create, edit, format, test, and validate client code, operation tests, and helpers requested by the user. These tools must not be used to bypass the CLI for schema access, CLI-managed artifacts, or live API calls.
 
 1A. 🚫 DO NOT READ IDE TEMP FILES
 You must ignore ALL temporary files created by the IDE, GitHub Copilot, or editor tool‑runners. 
@@ -43,8 +74,8 @@ These files are NOT part of openapi-skills.
 If the IDE prints a message like “Large tool result written to file…”, you must ignore it completely.
 
 1B. 🔎 GET BANNER-FREE OVERVIEW HELP FIRST
-When you need CLI help as an agent, use `openapi-skills --help --silent` so the banner does not pollute the output.
-- Treat this as the default way to get agent-friendly overview help.
+When you need CLI help, use `openapi-skills --help --silent` so the banner does not pollute the output.
+- Treat this as the default way to get concise overview help.
 - Use it to discover commands, flags, and usage before guessing syntax.
 - Keep it for general CLI discovery, not for command-specific help pages.
 
@@ -115,7 +146,7 @@ Read the required reference before generating client, SDK, wrapper, test, reques
 - GraphQL example: `openapi-skills list --api graphql-api --root-type query --filter user --index 0:5`.
 - If you only want operations that already have generated schema details saved, add `--resolved` (alias `--dereferenced`).
 
-### 5. REQUIRED: Use `openapi-skills` CLI commands; never substitute external tools or agent interpretation
+### 5. REQUIRED: Use `openapi-skills` CLI commands; never substitute external tools or your own interpretation
 - Use `openapi-skills request` for API calls.
 - Use `openapi-skills generate-client-schema` instead of manual request construction.
 - Use `list` or `generate-client-schema` instead of parsing the spec directly.
@@ -211,11 +242,19 @@ GraphQL requests merge `Content-Type: application/json`, saved auth headers, the
 5. For REST cookie-bound sequences, responses save received cookies per API, but requests do not attach them automatically. After each response, use `openapi-skills get-env --api <apiName> --cookie-for <nextOperationId>` to retrieve the `Cookie` header applicable to that operation's resolved request URL, then explicitly pass it with `--header` or `--header-encoded`. The CLI uses the operation's current request artifact values, or the same schema-derived defaults used to create a new request template. If the intended path parameters differ from those values, use `--cookie-for-url <full-url>` instead; explicit URLs must use the configured API origin. Both forms respect cookie Path and Secure attributes. Repeat this after responses that update cookies. The returned value is a secret; keep it private and do not paste it into chat or logs. `--no-cookie-jar` skips cookie loading and updates for one request, and `set-env --clear-cookies` clears saved cookie state. Cookie scope handling covers basic domain, path, expiry, and Secure rules; it does not emulate browser SameSite or third-party policies, and cookies from intermediate redirects are not captured. The cookie jar is independent of saved auth headers: `set-env --auth` values are sent because they are explicitly saved as headers, not because they came from the cookie jar. The jar does not update saved auth headers, and those saved headers do not enable automatic jar replay. Avoid persisting short-lived response cookies with `set-env --auth`.
 6. To persist long-lived headers for reuse on REST or GraphQL requests, use exactly one of `openapi-skills set-env --api <apiName> --auth <json>` or `openapi-skills set-env --api <apiName> --auth-encoded <base64urlJson>`. The flags are mutually exclusive. Use `--auth` only when shell quoting is reliable; prefer `--auth-encoded` when quoting is fragile. Persist the exact current header object required by the scheme, not stale auth values. These explicitly saved header values are merged into each request; they are not populated or refreshed from response cookies. `get-env --api <apiName> --auth` displays saved header values; inspect its output only in a private context and never paste it into chat or logs.
 7. For a one-off REST or GraphQL request, use exactly one of `--header <json>` or `--header-encoded <base64urlJson>` on `request`; these headers are not persisted. CLI-supplied headers override saved auth for the same header name. In REST, an explicit header parameter in the operation's request artifact is applied afterward and can override either value; GraphQL has no such parameter layer. To forward a stored cookie, use `get-env --api <apiName> --cookie-for <operationId>` and pass the result explicitly. If the target path parameters differ from the current request artifact or schema defaults, use `--cookie-for-url <full-url>`. Do not silently substitute cookies for a different security mechanism.
-8. In PowerShell, if `AUTH_HEADER_NAME` and `AUTH_HEADER_VALUE` have been supplied securely and formatted according to the schema, construct and encode the exact header object in memory:
+8. If `AUTH_HEADER_NAME` and `AUTH_HEADER_VALUE` have been supplied securely and formatted according to the schema, use an in-memory base64url encoder to encode the exact header object, then run. For example:
 
    ```powershell
    $encoded = node -e "process.stdout.write(Buffer.from(JSON.stringify({[process.env.AUTH_HEADER_NAME]:process.env.AUTH_HEADER_VALUE})).toString('base64url'))"
    openapi-skills set-env --api <apiName> --auth-encoded $encoded
+   openapi-skills get-env --api <apiName> --auth
+   ```
+
+   On Bash or macOS, the equivalent is:
+
+   ```bash
+   encoded=$(node -e 'process.stdout.write(Buffer.from(JSON.stringify({[process.env.AUTH_HEADER_NAME]:process.env.AUTH_HEADER_VALUE})).toString("base64url"))')
+   openapi-skills set-env --api <apiName> --auth-encoded "$encoded"
    openapi-skills get-env --api <apiName> --auth
    ```
 

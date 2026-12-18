@@ -1,6 +1,6 @@
 {
   "name": "@tzurp/openapi-skills",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "CLI toolkit for exploring OpenAPI and GraphQL schemas, generating operation artifacts, validators, and tests. Includes an agent skill bundle that teaches AI tools how to operate the CLI safely and efficiently.",
   "bin": {
     "openapi-skills": "bin/openapi-skills"
@@ -15,6 +15,7 @@
   "scripts": {
     "test": "vitest --reporter verbose",
     "build": "tsc",
+    "publish:skill": "npm run build && node scripts/publish-skill.mjs",
     "package:npm": "npm run build && npm test && node scripts/package-npm.mjs",
     "prepublishOnly": "npm run build && npm test"
   },

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
 
-// Import the CLI logic from dist/cli.js
-import "../dist/cli.js";
+import { runCli } from "../dist/cli.js";
+
+void runCli();

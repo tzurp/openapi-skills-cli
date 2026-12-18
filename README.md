@@ -54,19 +54,37 @@ Install the Free CLI:
 npm install -g @tzurp/openapi-skills
 ```
 
+Enable AI-agent workflows by installing the Skill bundle:
+
+```bash
+openapi-skills install --skills
+```
+
+The installer lets you choose a supported agent environment or a custom location.
+
 Generate API artifacts directly from an OpenAPI specification:
 
 ```bash
-openapi-skills generate https://petstore.swagger.io/v2/swagger.json --base-url=https://petstore.swagger.io/v2 --rename petstore
+openapi-skills generate https://petstore.swagger.io/v2/swagger.json \
+  --base-url=https://petstore.swagger.io/v2 \
+  --rename petstore
 ```
 
-Explore your API:
+Explore your API from the terminal:
 
 ```bash
 openapi-skills list --api petstore --method GET
 ```
 
-From API specification to executable requests. No collections to maintain. No GUI required.
+**Or let your AI agent do the work:**
+
+```text
+/openapi-skills explore the Petstore API using https://petstore.swagger.io/v2/swagger.json and list all available GET operations.
+```
+
+**One API contract. One CLI. Two ways to work.**
+
+No API collections to build. No GUI required.
 
 [Explore the full Quick Start](#quick-start)
 
